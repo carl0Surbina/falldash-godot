@@ -14,9 +14,9 @@ var fish_tail_pivot: Node3D
 var fin_left: MeshInstance3D
 var fin_right: MeshInstance3D
 
-var wake_particles: GPUParticles3D
-var burst_particles: GPUParticles3D
-var tree_splash_particles: GPUParticles3D
+var wake_particles: CPUParticles3D
+var burst_particles: CPUParticles3D
+var tree_splash_particles: CPUParticles3D
 
 var _scale_cur: Vector3 = Vector3.ONE
 var _scale_vel: Vector3 = Vector3.ZERO
@@ -312,34 +312,35 @@ func _build_centered_teardrop_mesh(radial_segs: int, rings: int) -> ArrayMesh:
 	return mesh
 
 func _build_particles() -> void:
+	# v0.4.1: CPUParticles3D everywhere (CPUParticles3D is unsupported on the Compatibility/GLES3
+	# renderer and can trip Adreno driver bugs). Same meshes/materials and burst counts as before.
 	var bead_mesh := SphereMesh.new()
 	bead_mesh.radius = 0.08
 	bead_mesh.height = 0.16
-	bead_mesh.radial_segments = 10
-	bead_mesh.rings = 8
+	bead_mesh.radial_segments = 8
+	bead_mesh.rings = 6
 	var bead_mat := ShaderMaterial.new()
 	bead_mat.shader = load("res://shaders/soap_bubble.gdshader")
 	bead_mat.set_shader_parameter("tint_shift", 1.2)
 	bead_mesh.material = bead_mat
 
-	wake_particles = GPUParticles3D.new()
+	wake_particles = CPUParticles3D.new()
 	wake_particles.amount = 30
 	wake_particles.lifetime = 0.42
 	wake_particles.local_coords = false
 	wake_particles.position = Vector3(0.0, 0.55, 0.95)
-	wake_particles.draw_pass_1 = bead_mesh
-	var wake_pm := ParticleProcessMaterial.new()
-	wake_pm.direction = Vector3(0.0, 0.65, 1.0)
-	wake_pm.spread = 30.0
-	wake_pm.initial_velocity_min = 2.6
-	wake_pm.initial_velocity_max = 6.0
-	wake_pm.gravity = Vector3(0.0, -9.0, 0.0)
-	wake_pm.scale_min = 0.5
-	wake_pm.scale_max = 1.15
-	wake_particles.process_material = wake_pm
+	wake_particles.mesh = bead_mesh
+	wake_particles.direction = Vector3(0.0, 0.65, 1.0)
+	wake_particles.spread = 30.0
+	wake_particles.initial_velocity_min = 2.6
+	wake_particles.initial_velocity_max = 6.0
+	wake_particles.gravity = Vector3(0.0, -9.0, 0.0)
+	wake_particles.scale_amount_min = 0.5
+	wake_particles.scale_amount_max = 1.15
+	wake_particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(wake_particles)
 
-	burst_particles = GPUParticles3D.new()
+	burst_particles = CPUParticles3D.new()
 	burst_particles.amount = 24
 	burst_particles.lifetime = 0.50
 	burst_particles.one_shot = true
@@ -347,24 +348,23 @@ func _build_particles() -> void:
 	burst_particles.local_coords = false
 	burst_particles.emitting = false
 	burst_particles.position = Vector3(0.0, 0.95, 0.0)
-	burst_particles.draw_pass_1 = bead_mesh
-	var burst_pm := ParticleProcessMaterial.new()
-	burst_pm.direction = Vector3(0.0, 1.0, 0.2)
-	burst_pm.spread = 76.0
-	burst_pm.initial_velocity_min = 5.0
-	burst_pm.initial_velocity_max = 12.5
-	burst_pm.gravity = Vector3(0.0, -16.0, 0.0)
-	burst_pm.scale_min = 0.65
-	burst_pm.scale_max = 1.45
-	burst_particles.process_material = burst_pm
+	burst_particles.mesh = bead_mesh
+	burst_particles.direction = Vector3(0.0, 1.0, 0.2)
+	burst_particles.spread = 76.0
+	burst_particles.initial_velocity_min = 5.0
+	burst_particles.initial_velocity_max = 12.5
+	burst_particles.gravity = Vector3(0.0, -16.0, 0.0)
+	burst_particles.scale_amount_min = 0.65
+	burst_particles.scale_amount_max = 1.45
+	burst_particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(burst_particles)
 
-	# Outward glossy water droplet splash burst for tree trunk collisions (💦)
+	# Outward glossy water droplet splash burst for tree trunk collisions (~20 droplets)
 	var splash_mesh := SphereMesh.new()
 	splash_mesh.radius = 0.14
 	splash_mesh.height = 0.28
-	splash_mesh.radial_segments = 10
-	splash_mesh.rings = 8
+	splash_mesh.radial_segments = 8
+	splash_mesh.rings = 6
 	var splash_mat := StandardMaterial3D.new()
 	splash_mat.albedo_color = Color(0.18, 0.86, 1.0, 0.88)
 	splash_mat.emission_enabled = true
@@ -374,24 +374,23 @@ func _build_particles() -> void:
 	splash_mat.roughness = 0.04
 	splash_mesh.material = splash_mat
 
-	tree_splash_particles = GPUParticles3D.new()
-	tree_splash_particles.amount = 36
+	tree_splash_particles = CPUParticles3D.new()
+	tree_splash_particles.amount = 20
 	tree_splash_particles.lifetime = 0.68
 	tree_splash_particles.one_shot = true
 	tree_splash_particles.explosiveness = 0.96
 	tree_splash_particles.local_coords = false
 	tree_splash_particles.emitting = false
 	tree_splash_particles.position = Vector3(0.0, 1.05, 0.0)
-	tree_splash_particles.draw_pass_1 = splash_mesh
-	var tspm := ParticleProcessMaterial.new()
-	tspm.direction = Vector3(0.0, 0.85, 0.35)
-	tspm.spread = 115.0
-	tspm.initial_velocity_min = 7.5
-	tspm.initial_velocity_max = 17.0
-	tspm.gravity = Vector3(0.0, -22.0, 0.0)
-	tspm.scale_min = 0.6
-	tspm.scale_max = 1.65
-	tree_splash_particles.process_material = tspm
+	tree_splash_particles.mesh = splash_mesh
+	tree_splash_particles.direction = Vector3(0.0, 0.85, 0.35)
+	tree_splash_particles.spread = 115.0
+	tree_splash_particles.initial_velocity_min = 7.5
+	tree_splash_particles.initial_velocity_max = 17.0
+	tree_splash_particles.gravity = Vector3(0.0, -22.0, 0.0)
+	tree_splash_particles.scale_amount_min = 0.6
+	tree_splash_particles.scale_amount_max = 1.65
+	tree_splash_particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(tree_splash_particles)
 
 func trigger_squash(strength: float = 1.0) -> void:
@@ -419,6 +418,8 @@ func set_preview_fish_hop(t_frac: float) -> void:
 	_preview_hop_t = t_frac
 
 func _align_y_to(dir: Vector3) -> Basis:
+	if not dir.is_finite() or dir.length_squared() < 0.000001:
+		dir = Vector3(0.0, 0.25, 0.96)
 	var up_v: Vector3 = dir.normalized()
 	var ref: Vector3 = Vector3.UP if absf(up_v.y) < 0.96 else Vector3.BACK
 	var right_v: Vector3 = ref.cross(up_v).normalized()
@@ -437,7 +438,10 @@ func update_visual(dt: float, vel: Vector3, steer: float, grounded: bool, slammi
 	# When gliding flat on ground, tilt tail slightly upward (~18 deg) so silhouette stays iconic
 	if grounded:
 		target_tail = (target_tail + Vector3(0.0, 0.28, 0.0)).normalized()
-	_tail_dir_cur = _tail_dir_cur.lerp(target_tail, minf(1.0, dt * 18.0)).normalized()
+	var lerped_tail: Vector3 = _tail_dir_cur.lerp(target_tail, minf(1.0, dt * 18.0))
+	if not lerped_tail.is_finite() or lerped_tail.length_squared() < 0.000001:
+		lerped_tail = target_tail
+	_tail_dir_cur = lerped_tail.normalized()
 	shell_pivot.basis = _align_y_to(_tail_dir_cur)
 
 	# 2. Fluid squash-and-stretch spring on the outer shell

@@ -2,12 +2,12 @@ class_name TerrainCourse
 extends Node3D
 
 const CHUNK_LEN: float = 48.0
-const STEP_X: float = 2.2
-const STEP_Z: float = 2.0
-const CELLS_X: int = 96
-const CELLS_Z: int = 24
-const POOL_CHUNKS: int = 14
-const GRASS_TUFTS_PER_CHUNK: int = 3000
+const STEP_X: float = 3.0
+const STEP_Z: float = 3.0
+const CELLS_X: int = 70
+const CELLS_Z: int = 16
+const POOL_CHUNKS: int = 12
+const GRASS_TUFTS_PER_CHUNK: int = 650
 
 var course_length: float = 1200.0
 var finish_z: float = -1200.0
@@ -46,59 +46,52 @@ func _ready() -> void:
 	_init_chunk_pool()
 
 func _build_grass_cluster_mesh() -> ArrayMesh:
-	# 7 slender, tapered, gently arched 3D grass blades fanned out per cluster (lush furry meadow!)
+	# v0.4.1 mobile optimization: 3 wider, gently curved, tapered blades x 2 segments per tuft
+	# = 4 triangles per blade = 12 triangles per tuft (was 7 blades x 3 segments = 35 triangles).
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
 	var uvs := PackedVector2Array()
 	var indices := PackedInt32Array()
 
-	var blade_count: int = 7
+	var blade_count: int = 3
 	var vi: int = 0
 	for b in range(blade_count):
-		var ang: float = (float(b) / float(blade_count)) * TAU + float(b % 2) * 0.28
+		var ang: float = (float(b) / float(blade_count)) * TAU + float(b) * 0.21
 		var ca: float = cos(ang)
 		var sa: float = sin(ang)
-		var ox: float = ca * 0.10
-		var oz: float = sa * 0.10
-		# Tangent across blade width (perpendicular to lean direction)
+		var ox: float = ca * 0.07
+		var oz: float = sa * 0.07
 		var tx: float = -sa
 		var tz: float = ca
 
-		var w: float = 0.044 + float(b % 3) * 0.009
-		var h: float = 0.78 + float((b * 3) % 5) * 0.11
-		var lean: float = 0.28 + float(b % 3) * 0.10
+		var w: float = 0.078 + float(b % 2) * 0.012
+		var h: float = 0.86 + float(b) * 0.13
+		var lean: float = 0.30 + float(b % 2) * 0.10
 		var n := Vector3(ca * 0.35, 0.92, sa * 0.35).normalized()
 
-		# 3-segment curved tapered blade (7 verts: 2 base, 2 lower-mid, 2 upper-mid, 1 sharp tip)
-		var y1: float = h * 0.36
-		var y2: float = h * 0.72
-		var l1: float = lean * 0.20
-		var l2: float = lean * 0.58
+		var y1: float = h * 0.55
+		var l1: float = lean * 0.34
 
+		# base pair, mid pair, tip
 		verts.append(Vector3(ox - tx * w, 0.0, oz - tz * w))
 		verts.append(Vector3(ox + tx * w, 0.0, oz + tz * w))
-		verts.append(Vector3(ox + ca * l1 - tx * w * 0.78, y1, oz + sa * l1 - tz * w * 0.78))
-		verts.append(Vector3(ox + ca * l1 + tx * w * 0.78, y1, oz + sa * l1 + tz * w * 0.78))
-		verts.append(Vector3(ox + ca * l2 - tx * w * 0.42, y2, oz + sa * l2 - tz * w * 0.42))
-		verts.append(Vector3(ox + ca * l2 + tx * w * 0.42, y2, oz + sa * l2 + tz * w * 0.42))
+		verts.append(Vector3(ox + ca * l1 - tx * w * 0.66, y1, oz + sa * l1 - tz * w * 0.66))
+		verts.append(Vector3(ox + ca * l1 + tx * w * 0.66, y1, oz + sa * l1 + tz * w * 0.66))
 		verts.append(Vector3(ox + ca * lean, h, oz + sa * lean))
 
-		for _k in range(7):
+		for _k in range(5):
 			norms.append(n)
 		uvs.append(Vector2(0.0, 0.0))
 		uvs.append(Vector2(1.0, 0.0))
-		uvs.append(Vector2(0.0, 0.36))
-		uvs.append(Vector2(1.0, 0.36))
-		uvs.append(Vector2(0.0, 0.72))
-		uvs.append(Vector2(1.0, 0.72))
+		uvs.append(Vector2(0.0, 0.55))
+		uvs.append(Vector2(1.0, 0.55))
 		uvs.append(Vector2(0.5, 1.0))
 
 		indices.append_array([
 			vi, vi + 1, vi + 2, vi + 1, vi + 3, vi + 2,
-			vi + 2, vi + 3, vi + 4, vi + 3, vi + 5, vi + 4,
-			vi + 4, vi + 5, vi + 6
+			vi + 2, vi + 3, vi + 4
 		])
-		vi += 7
+		vi += 5
 
 	var arr: Array = []
 	arr.resize(Mesh.ARRAY_MAX)
@@ -431,15 +424,15 @@ func update_chunks(player_z: float) -> void:
 		var idx: int = int(c["index"])
 		var g_mmi := c["grass"] as MultiMeshInstance3D
 		var dist_c: int = idx - player_chunk
-		if dist_c >= -1 and dist_c <= 9:
+		var max_c: int = int(c.get("grass_count", GRASS_TUFTS_PER_CHUNK))
+		# v0.4.1 distance LOD: chunks 0-2 ahead (and the one just behind) = 100%,
+		# chunks 3-4 ahead = ~45%, beyond 4 ahead = no 3D grass (the color-matched meadow shader carries the hills).
+		if dist_c >= -1 and dist_c <= 2:
 			g_mmi.visible = true
-			var max_c: int = int(c.get("grass_count", GRASS_TUFTS_PER_CHUNK))
-			if dist_c <= 2:
-				g_mmi.multimesh.visible_instance_count = max_c
-			elif dist_c <= 5:
-				g_mmi.multimesh.visible_instance_count = int(max_c * 0.55)
-			else:
-				g_mmi.multimesh.visible_instance_count = int(max_c * 0.28)
+			g_mmi.multimesh.visible_instance_count = max_c
+		elif dist_c >= 3 and dist_c <= 4:
+			g_mmi.visible = true
+			g_mmi.multimesh.visible_instance_count = int(float(max_c) * 0.45)
 		else:
 			g_mmi.visible = false
 
@@ -759,6 +752,21 @@ func check_tree_trunk_hit(pos: Vector3) -> Dictionary:
 				return {"hit": true, "x": float(tr["x"]), "z": float(tr["z"]), "radius": rad}
 	return {"hit": false}
 
+
+func get_rideable_surface(x: float, y: float, z: float) -> Dictionary:
+	# Smooth rocks stay rideable/launchable. (Restored in v0.4.1: this lookup was lost in the v0.4 rewrite,
+	# which aborted the airborne physics step and made the droplet fall through the world.)
+	for r in rideables:
+		var dz: float = z - float(r["z"])
+		var rad: float = float(r["radius"])
+		if absf(dz) > rad + 1.5:
+			continue
+		var dx: float = x - float(r["x"])
+		if dx * dx + dz * dz <= rad * rad:
+			var ty: float = float(r["top_y"])
+			if absf(y - ty) < 1.35:
+				return r
+	return {}
 
 func _build_coin_formations(rng: RandomNumberGenerator) -> void:
 	# v0.4: Iridescent glossy soap-bubble pickups with strict lateral & Z formation spacing

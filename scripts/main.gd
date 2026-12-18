@@ -53,6 +53,16 @@ var _screenshot_path: String = ""
 var _shot_mode: String = "gameplay"
 var _screenshot_frames: int = 0
 
+func _safe_look(target: Vector3) -> void:
+	# Guard look_at against coincident positions / collinear up vectors (Godot errors otherwise).
+	var d: Vector3 = target - cam.global_position
+	if not d.is_finite() or d.length_squared() < 0.0004:
+		return
+	var up := Vector3.UP
+	if absf(d.normalized().dot(up)) > 0.999:
+		up = Vector3.BACK
+	cam.look_at(target, up)
+
 func _ready() -> void:
 	_setup_environment()
 	_setup_nodes()
@@ -83,8 +93,9 @@ func _setup_environment() -> void:
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 0.88
-	env.glow_enabled = true
+	env.tonemap_exposure = 0.96
+	# gl_compatibility (GLES3) does not support Environment glow; keep colors bright via exposure instead.
+	env.glow_enabled = false
 	env.glow_intensity = 0.40
 	env.glow_strength = 0.68
 	env.glow_bloom = 0.07
@@ -107,9 +118,9 @@ func _setup_environment() -> void:
 	sun.light_color = Color(1.0, 0.99, 0.93)
 	sun.light_energy = 0.96
 	sun.shadow_enabled = true
-	sun.shadow_blur = 1.6
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sun.directional_shadow_max_distance = 160.0
+	sun.shadow_blur = 1.0
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	sun.directional_shadow_max_distance = 90.0
 	sun.rotation_degrees = Vector3(-38.0, -24.0, 0.0)
 	add_child(sun)
 
@@ -178,7 +189,7 @@ func _setup_preview_shot(mode: String) -> void:
 		_cam_pos = _pos + Vector3(4.55, 1.55, 2.75)
 		_cam_look = _pos + Vector3(0.0, 0.95, 0.45)
 		cam.global_position = _cam_pos
-		cam.look_at(_cam_look, Vector3.UP)
+		_safe_look(_cam_look)
 	elif mode == "airhop":
 		# High-air action shot: vibrant tangerine goldfish mid-hop playfully arching OUT of the top
 		# of the crystal-clear velocity-aligned teardrop (tail tilted down-back opposite launch velocity)!
@@ -199,7 +210,7 @@ func _setup_preview_shot(mode: String) -> void:
 		_cam_pos = _pos + Vector3(5.4, 1.8, 3.9)
 		_cam_look = _pos + Vector3(-0.3, 1.35, -1.2)
 		cam.global_position = _cam_pos
-		cam.look_at(_cam_look, Vector3.UP)
+		_safe_look(_cam_look)
 	else:
 		# Live gameplay lifted framing: gliding cleanly ~1.4m above the lush BotW meadow crest
 		# approaching the turquoise lagoon—droplet & orange goldfish 100% unobstructed above bottom HUD!
@@ -226,7 +237,7 @@ func _snap_camera_to_player() -> void:
 	_cam_pos = Vector3(cam_x, maxf(_pos.y + 5.2, cam_gy + 2.8), cam_z)
 	_cam_look = Vector3(_pos.x, _pos.y + 2.4, _pos.z - 22.0)
 	cam.global_position = _cam_pos
-	cam.look_at(_cam_look, Vector3.UP)
+	_safe_look(_cam_look)
 
 func _start_new_run() -> void:
 	_stage_num = 1
@@ -323,7 +334,7 @@ func _update_attract(dt: float) -> void:
 	_cam_pos = _cam_pos.lerp(target_cam, minf(1.0, dt * 6.0))
 	_cam_look = _cam_look.lerp(target_look, minf(1.0, dt * 6.0))
 	cam.global_position = _cam_pos
-	cam.look_at(_cam_look, Vector3.UP)
+	_safe_look(_cam_look)
 
 func _update_gameplay(dt: float) -> void:
 	if _invuln_timer > 0.0:
@@ -347,7 +358,7 @@ func _update_gameplay(dt: float) -> void:
 	# Tree trunk collision check: "bloop" + outward water droplets + knockback + -1 heart!
 	if _invuln_timer <= 0.0:
 		var tree_hit: Dictionary = course.check_tree_trunk_hit(_pos)
-		if not tree_hit.is_empty():
+		if bool(tree_hit.get("hit", false)):
 			_handle_tree_collision(tree_hit)
 			if _state != "play":
 				return
@@ -589,7 +600,7 @@ func _update_camera(dt: float, steer: float) -> void:
 
 	_cam_look = _cam_look.lerp(desired_look, minf(1.0, dt * 14.5))
 	cam.global_position = _cam_pos
-	cam.look_at(_cam_look, Vector3.UP)
+	_safe_look(_cam_look)
 
 	var target_fov: float = clampf(66.0 + (_speed - 18.0) * 0.30, 66.0, 79.0)
 	cam.fov = lerpf(cam.fov, target_fov, minf(1.0, dt * 6.0))
