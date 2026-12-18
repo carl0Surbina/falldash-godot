@@ -17,19 +17,25 @@ var fin_right: MeshInstance3D
 var wake_particles: CPUParticles3D
 var burst_particles: CPUParticles3D
 var tree_splash_particles: CPUParticles3D
+var fish_splash_particles: CPUParticles3D
+var landing_splash_particles: CPUParticles3D
 
 var _scale_cur: Vector3 = Vector3.ONE
 var _scale_vel: Vector3 = Vector3.ZERO
 var _boost_glow: float = 0.0
 var _wobble_pulse: float = 0.0
+var _ground_flat_cur: float = 0.0
+var _slosh_cur: float = 0.0
 var _tail_dir_cur: Vector3 = Vector3(0.0, 0.25, 0.96).normalized()
 var _swim_time: float = 0.0
+var _air_osc_time: float = 0.0
 
-# High-air goldfish hop animation state
+# High-air goldfish leap state (ONLY on genuine big air: air_time >= 0.45s AND height_above >= 8.5m!)
 var _hop_active: bool = false
 var _hop_t: float = 0.0
 var _hop_cooldown: float = 0.0
-const HOP_DURATION: float = 0.80
+var _leaped_this_jump: bool = false
+const HOP_DURATION: float = 0.62
 var _preview_hop_t: float = -1.0
 
 func _ready() -> void:
@@ -312,8 +318,7 @@ func _build_centered_teardrop_mesh(radial_segs: int, rings: int) -> ArrayMesh:
 	return mesh
 
 func _build_particles() -> void:
-	# v0.4.1: CPUParticles3D everywhere (CPUParticles3D is unsupported on the Compatibility/GLES3
-	# renderer and can trip Adreno driver bugs). Same meshes/materials and burst counts as before.
+	# v0.5.0: All CPUParticles3D (rock-solid on GLES3/Adreno) with dedicated crisp splash bursts!
 	var bead_mesh := SphereMesh.new()
 	bead_mesh.radius = 0.08
 	bead_mesh.height = 0.16
@@ -325,7 +330,7 @@ func _build_particles() -> void:
 	bead_mesh.material = bead_mat
 
 	wake_particles = CPUParticles3D.new()
-	wake_particles.amount = 30
+	wake_particles.amount = 28
 	wake_particles.lifetime = 0.42
 	wake_particles.local_coords = false
 	wake_particles.position = Vector3(0.0, 0.55, 0.95)
@@ -341,8 +346,8 @@ func _build_particles() -> void:
 	add_child(wake_particles)
 
 	burst_particles = CPUParticles3D.new()
-	burst_particles.amount = 24
-	burst_particles.lifetime = 0.50
+	burst_particles.amount = 22
+	burst_particles.lifetime = 0.48
 	burst_particles.one_shot = true
 	burst_particles.explosiveness = 0.92
 	burst_particles.local_coords = false
@@ -352,28 +357,29 @@ func _build_particles() -> void:
 	burst_particles.direction = Vector3(0.0, 1.0, 0.2)
 	burst_particles.spread = 76.0
 	burst_particles.initial_velocity_min = 5.0
-	burst_particles.initial_velocity_max = 12.5
+	burst_particles.initial_velocity_max = 12.0
 	burst_particles.gravity = Vector3(0.0, -16.0, 0.0)
 	burst_particles.scale_amount_min = 0.65
 	burst_particles.scale_amount_max = 1.45
 	burst_particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(burst_particles)
 
-	# Outward glossy water droplet splash burst for tree trunk collisions (~20 droplets)
+	# Crisp glossy aqua-white water droplets for tree hits, goldfish leap splashes, and heavy landings
 	var splash_mesh := SphereMesh.new()
-	splash_mesh.radius = 0.14
-	splash_mesh.height = 0.28
+	splash_mesh.radius = 0.13
+	splash_mesh.height = 0.26
 	splash_mesh.radial_segments = 8
 	splash_mesh.rings = 6
 	var splash_mat := StandardMaterial3D.new()
-	splash_mat.albedo_color = Color(0.18, 0.86, 1.0, 0.88)
+	splash_mat.albedo_color = Color(0.55, 0.94, 1.0, 0.90)
 	splash_mat.emission_enabled = true
-	splash_mat.emission = Color(0.12, 0.76, 1.0)
-	splash_mat.emission_energy_multiplier = 0.45
+	splash_mat.emission = Color(0.32, 0.88, 1.0)
+	splash_mat.emission_energy_multiplier = 0.55
 	splash_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	splash_mat.roughness = 0.04
 	splash_mesh.material = splash_mat
 
+	# 1. Tree trunk collision splash burst
 	tree_splash_particles = CPUParticles3D.new()
 	tree_splash_particles.amount = 20
 	tree_splash_particles.lifetime = 0.68
@@ -393,26 +399,78 @@ func _build_particles() -> void:
 	tree_splash_particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(tree_splash_particles)
 
+	# 2. Goldfish exit & re-entry radial crown splash burst (top of droplet!)
+	fish_splash_particles = CPUParticles3D.new()
+	fish_splash_particles.amount = 18
+	fish_splash_particles.lifetime = 0.58
+	fish_splash_particles.one_shot = true
+	fish_splash_particles.explosiveness = 0.95
+	fish_splash_particles.local_coords = true
+	fish_splash_particles.emitting = false
+	fish_splash_particles.position = Vector3(0.0, 1.65, 0.0)
+	fish_splash_particles.mesh = splash_mesh
+	fish_splash_particles.direction = Vector3(0.0, 1.0, 0.0)
+	fish_splash_particles.spread = 68.0
+	fish_splash_particles.initial_velocity_min = 3.2
+	fish_splash_particles.initial_velocity_max = 7.2
+	fish_splash_particles.gravity = Vector3(0.0, -18.0, 0.0)
+	fish_splash_particles.scale_amount_min = 0.55
+	fish_splash_particles.scale_amount_max = 1.35
+	fish_splash_particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(fish_splash_particles)
+
+	# 3. Heavy landing outward ground spray splash burst
+	landing_splash_particles = CPUParticles3D.new()
+	landing_splash_particles.amount = 22
+	landing_splash_particles.lifetime = 0.55
+	landing_splash_particles.one_shot = true
+	landing_splash_particles.explosiveness = 0.96
+	landing_splash_particles.local_coords = false
+	landing_splash_particles.emitting = false
+	landing_splash_particles.position = Vector3(0.0, 0.28, 0.0)
+	landing_splash_particles.mesh = splash_mesh
+	landing_splash_particles.direction = Vector3(0.0, 0.45, 0.25)
+	landing_splash_particles.spread = 135.0
+	landing_splash_particles.initial_velocity_min = 5.5
+	landing_splash_particles.initial_velocity_max = 12.5
+	landing_splash_particles.gravity = Vector3(0.0, -21.0, 0.0)
+	landing_splash_particles.scale_amount_min = 0.50
+	landing_splash_particles.scale_amount_max = 1.25
+	landing_splash_particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(landing_splash_particles)
+
 func trigger_squash(strength: float = 1.0) -> void:
-	_scale_cur = Vector3(1.0 + 0.34 * strength, maxf(0.58, 1.0 - 0.30 * strength), 1.0 + 0.28 * strength)
-	_scale_vel = Vector3(-1.6 * strength, 3.0 * strength, -1.3 * strength)
-	_boost_glow = minf(1.2, _boost_glow + 0.65 * strength)
-	_wobble_pulse = minf(0.08, _wobble_pulse + 0.05 * strength)
-	burst_particles.restart()
-	burst_particles.emitting = true
+	# Juicy underdamped liquid compression on landing / bounce!
+	var s: float = clampf(strength, 0.35, 1.45)
+	_scale_cur = Vector3(1.0 + 0.34 * s, maxf(0.56, 1.0 - 0.38 * s), 1.0 + 0.30 * s)
+	_scale_vel = Vector3(-2.4 * s, 5.2 * s, -2.0 * s)
+	_boost_glow = minf(1.2, _boost_glow + 0.65 * s)
+	_wobble_pulse = minf(0.11, _wobble_pulse + 0.065 * s)
+	if s >= 0.72:
+		landing_splash_particles.restart()
+		landing_splash_particles.emitting = true
+	else:
+		burst_particles.restart()
+		burst_particles.emitting = true
 
 func trigger_boost_flash() -> void:
 	_boost_glow = 1.15
-	_wobble_pulse = 0.065
+	_scale_cur = Vector3(0.84, 1.28, 0.84)
+	_scale_vel = Vector3(1.4, -2.2, 1.4)
+	_wobble_pulse = 0.085
 	burst_particles.restart()
 	burst_particles.emitting = true
 
 func trigger_tree_splash() -> void:
-	_scale_cur = Vector3(1.42, 0.62, 1.38)
-	_scale_vel = Vector3(-2.4, 4.2, -2.0)
-	_wobble_pulse = 0.11
+	_scale_cur = Vector3(1.42, 0.58, 1.38)
+	_scale_vel = Vector3(-2.8, 5.4, -2.4)
+	_wobble_pulse = 0.13
 	tree_splash_particles.restart()
 	tree_splash_particles.emitting = true
+
+func trigger_fish_splash() -> void:
+	fish_splash_particles.restart()
+	fish_splash_particles.emitting = true
 
 func set_preview_fish_hop(t_frac: float) -> void:
 	_preview_hop_t = t_frac
@@ -426,69 +484,85 @@ func _align_y_to(dir: Vector3) -> Basis:
 	var fwd_v: Vector3 = up_v.cross(right_v).normalized()
 	return Basis(right_v, up_v, fwd_v).orthonormalized()
 
-func update_visual(dt: float, vel: Vector3, steer: float, grounded: bool, slamming: bool, in_water: bool, ground_y: float, invuln_blink: bool = false) -> void:
+func update_visual(dt: float, vel: Vector3, steer: float, grounded: bool, slamming: bool, in_water: bool, ground_y: float, invuln_blink: bool = false, air_time: float = 0.0) -> void:
 	var speed: float = maxf(8.0, Vector2(vel.x, vel.z).length())
 	var height_above: float = maxf(0.0, global_position.y - ground_y)
 
-	# 1. Velocity-aligned teardrop tail (points OPPOSITE velocity vector!)
+	# 1. Velocity-aligned teardrop tail + turn banking lean
 	var eff_vel: Vector3 = vel
 	if eff_vel.length_squared() < 1.0:
 		eff_vel = Vector3(0.0, 0.0, -18.0)
 	var target_tail: Vector3 = (-eff_vel).normalized()
-	# When gliding flat on ground, tilt tail slightly upward (~18 deg) so silhouette stays iconic
 	if grounded:
-		target_tail = (target_tail + Vector3(0.0, 0.28, 0.0)).normalized()
-	var lerped_tail: Vector3 = _tail_dir_cur.lerp(target_tail, minf(1.0, dt * 18.0))
+		target_tail = (target_tail + Vector3(0.0, 0.22, 0.0)).normalized()
+	var lerped_tail: Vector3 = _tail_dir_cur.lerp(target_tail, minf(1.0, dt * 16.0))
 	if not lerped_tail.is_finite() or lerped_tail.length_squared() < 0.000001:
 		lerped_tail = target_tail
 	_tail_dir_cur = lerped_tail.normalized()
-	shell_pivot.basis = _align_y_to(_tail_dir_cur)
 
-	# 2. Fluid squash-and-stretch spring on the outer shell
-	var target := Vector3.ONE
+	var aligned: Basis = _align_y_to(_tail_dir_cur)
+	# Visible liquid turn bank when steering left/right
+	var bank_basis := Basis(Vector3.FORWARD, -steer * 0.26)
+	shell_pivot.basis = (aligned * bank_basis).orthonormalized()
+
+	# 2. Truly fluid, bouncy underdamped harmonic spring squash & stretch!
 	var speed_frac: float = clampf((speed - 14.0) / 42.0, 0.0, 1.0)
+	var target := Vector3.ONE
 	if slamming and not grounded:
-		target = Vector3(0.80, 1.32, 0.80)
+		# Sleek elongated diving teardrop during DROP!
+		target = Vector3(0.74, 1.44, 0.74)
 	elif not grounded:
-		target = Vector3(0.92, 1.12 + speed_frac * 0.10, 0.92)
+		# Airborne suspended-water globule oscillation (alive, never a rigid marble!)
+		_air_osc_time += dt * 7.2
+		var osc: float = sin(_air_osc_time) * 0.09
+		target = Vector3(0.90 + osc, 1.18 + speed_frac * 0.16 - osc * 1.3, 0.90 + osc)
 	else:
-		target = Vector3(1.04 + speed_frac * 0.06, 1.08 + speed_frac * 0.16, 1.04 + speed_frac * 0.06)
+		# Grounded gliding: subtle belly compression + speed elongation along travel axis
+		target = Vector3(1.10 + speed_frac * 0.08, 1.06 + speed_frac * 0.22, 0.92)
 
-	var force: Vector3 = (target - _scale_cur) * 135.0 - _scale_vel * 12.5
+	# Underdamped harmonic spring (k=190, c=6.8) -> juicy visible liquid jiggle on every impact!
+	var force: Vector3 = (target - _scale_cur) * 190.0 - _scale_vel * 6.8
 	_scale_vel += force * dt
 	_scale_cur += _scale_vel * dt
-	_scale_cur.x = clampf(_scale_cur.x, 0.65, 1.48)
-	_scale_cur.y = clampf(_scale_cur.y, 0.65, 1.52)
-	_scale_cur.z = clampf(_scale_cur.z, 0.65, 1.48)
+	_scale_cur.x = clampf(_scale_cur.x, 0.62, 1.50)
+	_scale_cur.y = clampf(_scale_cur.y, 0.54, 1.62)
+	_scale_cur.z = clampf(_scale_cur.z, 0.62, 1.50)
 	shell_pivot.scale = _scale_cur
 
-	# 3. Organic suspended-liquid wobble in shader
+	# 3. Juicy multi-frequency 3D liquid surface ripples + grounded belly flatten + turn slosh
 	_boost_glow = maxf(0.0, _boost_glow - dt * 1.9)
-	_wobble_pulse = maxf(0.0, _wobble_pulse - dt * 0.16)
-	var wobble: float = 0.026 + (0.024 if in_water else 0.0) + (0.020 if slamming else 0.0) + _wobble_pulse
-	droplet_mat.set_shader_parameter("wobble_amp", clampf(wobble, 0.022, 0.11))
-	# boost glow handled by particles
+	_wobble_pulse = maxf(0.0, _wobble_pulse - dt * 0.18)
+	_ground_flat_cur = lerpf(_ground_flat_cur, 1.0 if grounded else 0.0, minf(1.0, dt * 12.0))
+	_slosh_cur = lerpf(_slosh_cur, steer, minf(1.0, dt * 10.0))
 
-	# 4. Cute animated 3D goldfish swimming + High-Air playful hop out of the droplet!
-	_swim_time += dt * (6.5 + speed_frac * 8.5)
+	var wobble: float = 0.056 + speed_frac * 0.022 + (0.028 if in_water else 0.0) + (0.032 if slamming else 0.0) + absf(steer) * 0.024 + _wobble_pulse
+	droplet_mat.set_shader_parameter("wobble_amp", clampf(wobble, 0.050, 0.145))
+	droplet_mat.set_shader_parameter("ground_flat", _ground_flat_cur)
+	droplet_mat.set_shader_parameter("slosh_x", _slosh_cur)
+
+	# 4. Crisp physics-driven goldfish swimming + GENUINE BIG-AIR LEAP ONLY (with exit & re-entry splash bursts!)
+	_swim_time += dt * (7.5 + speed_frac * 9.5)
 	if _hop_cooldown > 0.0:
 		_hop_cooldown = maxf(0.0, _hop_cooldown - dt)
 	if grounded:
-		_hop_cooldown = minf(_hop_cooldown, 0.25)
+		_leaped_this_jump = false
 
 	if _preview_hop_t >= 0.0:
 		_hop_active = true
 		_hop_t = _preview_hop_t
-	elif not _hop_active and not grounded and not slamming and height_above > 4.2 and _hop_cooldown <= 0.0:
+	elif not _hop_active and not grounded and not slamming and not _leaped_this_jump and air_time >= 0.45 and height_above >= 8.5 and _hop_cooldown <= 0.0:
 		_hop_active = true
+		_leaped_this_jump = true
 		_hop_t = 0.0
-		_hop_cooldown = 1.6
-		_wobble_pulse = 0.06
-		burst_particles.restart()
-		burst_particles.emitting = true
+		_hop_cooldown = 2.4
+		# Exit impulse + radial crown splash burst!
+		_scale_vel += Vector3(-1.4, 2.6, -1.4)
+		_wobble_pulse = 0.09
+		fish_splash_particles.restart()
+		fish_splash_particles.emitting = true
 
-	var fish_y: float = 0.0
-	var fish_pitch: float = clampf(vel.y * 0.022, -0.45, 0.45) if not grounded else 0.0
+	var fish_y: float = sin(_swim_time * 0.65) * 0.045
+	var fish_pitch: float = clampf(vel.y * 0.020, -0.35, 0.35) if not grounded else 0.0
 	var tail_freq: float = 1.0
 	if _hop_active:
 		if _preview_hop_t < 0.0:
@@ -496,19 +570,23 @@ func update_visual(dt: float, vel: Vector3, steer: float, grounded: bool, slammi
 		if _hop_t >= 1.0:
 			_hop_active = false
 			_hop_t = 0.0
-			_wobble_pulse = 0.07
-			burst_particles.restart()
-			burst_particles.emitting = true
+			# Re-entry splash burst + juicy liquid jiggle impulse!
+			_scale_cur = Vector3(1.26, 0.76, 1.24)
+			_scale_vel = Vector3(-2.0, 4.2, -1.8)
+			_wobble_pulse = 0.11
+			fish_splash_particles.restart()
+			fish_splash_particles.emitting = true
 		else:
-			# Playful arc leaping ~1.25m OUT of the top of the clear water droplet!
-			fish_y = sin(_hop_t * PI) * 1.45
-			fish_pitch = cos(_hop_t * PI) * 0.88
-			tail_freq = 1.85
+			# Energetic dolphin-style leap (~2.0m above droplet!) with snappy launch & nose-first dive back in!
+			var arc: float = sin(_hop_t * PI)
+			fish_y = 2.05 * pow(arc, 0.85)
+			fish_pitch = cos(_hop_t * PI) * 1.15
+			tail_freq = 2.1
 
 	fish_root.position = Vector3(0.0, fish_y, 0.0)
 	fish_root.rotation = Vector3(fish_pitch, -steer * 0.30, -steer * 0.36)
 	var wag: float = sin(_swim_time * tail_freq)
-	fish_body_pivot.rotation.y = wag * 0.14
-	fish_tail_pivot.rotation.y = -wag * 0.52
-	fin_left.rotation.z = deg_to_rad(-24.0 + wag * 16.0)
-	fin_right.rotation.z = deg_to_rad(24.0 - wag * 16.0)
+	fish_body_pivot.rotation.y = wag * 0.16
+	fish_tail_pivot.rotation.y = -wag * 0.56
+	fin_left.rotation.z = deg_to_rad(-24.0 + wag * 18.0)
+	fin_right.rotation.z = deg_to_rad(24.0 - wag * 18.0)

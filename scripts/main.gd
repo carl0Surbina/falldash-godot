@@ -104,11 +104,11 @@ func _setup_environment() -> void:
 
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_DEPTH
-	env.fog_light_color = Color(0.45, 0.80, 1.0)
+	env.fog_light_color = Color(0.58, 0.88, 1.0)
 	env.fog_light_energy = 1.0
-	env.fog_depth_begin = 165.0
-	env.fog_depth_end = 520.0
-	env.fog_sky_affect = 0.15
+	env.fog_depth_begin = 260.0
+	env.fog_depth_end = 790.0
+	env.fog_sky_affect = 0.0
 
 	var we := WorldEnvironment.new()
 	we.environment = env
@@ -140,7 +140,7 @@ func _setup_nodes() -> void:
 	cam = Camera3D.new()
 	cam.fov = 66.0
 	cam.near = 0.35
-	cam.far = 650.0
+	cam.far = 1200.0
 	cam.current = true
 	add_child(cam)
 
@@ -367,7 +367,7 @@ func _update_gameplay(dt: float) -> void:
 	skyline.update_skyline(dt, _pos, course.center_x(-_pos.z))
 	var gy: float = course.surface_height_at(_pos.x, _pos.z)
 	droplet.global_position = _pos
-	droplet.update_visual(dt, _vel, steer, _grounded, _slamming, _in_water, gy, _invuln_timer > 0.0)
+	droplet.update_visual(dt, _vel, steer, _grounded, _slamming, _in_water, gy, _invuln_timer > 0.0, _air_time)
 
 	var items: Dictionary = course.animate_items(dt, _pos, float(_stats["magnet"]))
 	var c_gain: int = int(items["coins"])
@@ -546,10 +546,11 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 
 			if _air_time >= 0.22 and slope < -0.04 and (angle_deg < PERFECT_ANGLE_DEG or _was_slamming_air):
 				_speed += PERFECT_BOOST * float(_stats["landing_boost"]) + impact * 0.42
-				droplet.trigger_squash(1.2)
+				droplet.trigger_squash(clampf(0.85 + impact * 0.025, 0.85, 1.40))
 				audio.play_land(true)
 				hud.show_toast("PERFECT LANDING")
 			elif _air_time >= 0.18:
+				droplet.trigger_squash(clampf(0.45 + impact * 0.028, 0.45, 1.25))
 				if slope < -0.02:
 					_speed += impact * 0.28
 				elif slope > 0.06:

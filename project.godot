@@ -5,7 +5,7 @@ config_version=5
 
 config/name="FallDash Godot"
 config/description="Frutiger Aero downhill momentum gliding game in native Godot 4"
-config/version="0.4.1"
+config/version="0.5.0"
 run/main_scene="res://scenes/Main.tscn"
 config/features=PackedStringArray("4.4", "GL Compatibility")
 config/icon="res://icon.png"

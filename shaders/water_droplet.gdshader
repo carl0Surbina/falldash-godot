@@ -1,21 +1,32 @@
 shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, specular_schlick_ggx;
 
-uniform float wobble_amp : hint_range(0.0, 0.25) = 0.048;
-uniform float wobble_speed : hint_range(0.5, 10.0) = 3.4;
-
-varying vec3 v_local_pos;
+uniform float wobble_amp : hint_range(0.0, 0.25) = 0.075;
+uniform float wobble_speed : hint_range(0.5, 12.0) = 4.2;
+uniform float ground_flat : hint_range(0.0, 1.0) = 0.0;
+uniform float slosh_x : hint_range(-1.0, 1.0) = 0.0;
 
 void vertex() {
-	v_local_pos = VERTEX;
 	float t = TIME * wobble_speed;
-	// Multi-frequency organic liquid surface wobble (stronger along sides & tail)
-	float w1 = sin(VERTEX.x * 4.2 + t * 1.15) * cos(VERTEX.y * 3.8 - t * 0.95);
-	float w2 = sin(VERTEX.z * 5.0 - t * 1.55) * cos(VERTEX.x * 3.1 + t * 1.25);
-	float w3 = cos((VERTEX.y + VERTEX.z) * 6.2 + t * 2.05);
-	float tip_damp = smoothstep(2.35, 1.35, VERTEX.y) * smoothstep(-0.98, -0.55, VERTEX.y);
-	float tail_boost = (0.75 + clamp(VERTEX.y * 0.35, 0.0, 0.55)) * tip_damp;
-	float disp = (w1 * 0.50 + w2 * 0.35 + w3 * 0.15) * wobble_amp * tail_boost;
+	// Smooth damping at exact nose/tip poles so silhouette stays silky
+	float tip_damp = smoothstep(2.40, 1.30, VERTEX.y) * smoothstep(-1.00, -0.52, VERTEX.y);
+
+	// Juicy multi-frequency suspended-water surface ripples
+	float w1 = sin(VERTEX.x * 3.6 + t * 1.25) * cos(VERTEX.y * 3.2 - t * 1.05);
+	float w2 = sin(VERTEX.z * 4.4 - t * 1.75) * cos(VERTEX.x * 2.9 + t * 1.35);
+	float w3 = cos((VERTEX.y - VERTEX.z) * 5.2 + t * 2.35);
+	float disp = (w1 * 0.48 + w2 * 0.34 + w3 * 0.18) * wobble_amp * (0.85 + clamp(VERTEX.y * 0.30, 0.0, 0.45)) * tip_damp;
+
+	// Subtle lateral liquid slosh when steering hard
+	VERTEX.x += slosh_x * (0.12 + clamp(VERTEX.y * 0.14, 0.0, 0.22)) * tip_damp;
+
+	// Subtle flat-bottomed belly compression when gliding along the meadow
+	if (ground_flat > 0.01 && VERTEX.z < -0.15) {
+		float belly = smoothstep(-0.15, -0.92, VERTEX.z) * ground_flat;
+		VERTEX.z += belly * 0.22;
+		VERTEX.x *= (1.0 + belly * 0.12);
+	}
+
 	VERTEX += NORMAL * disp;
 }
 
@@ -23,31 +34,25 @@ void fragment() {
 	vec3 n = normalize(NORMAL);
 	vec3 v = normalize(VIEW);
 	float ndv = clamp(dot(n, v), 0.0, 1.0);
-	float fresnel = pow(1.0 - ndv, 2.5);
+	float fresnel = pow(1.0 - ndv, 2.35);
 
-	// Crisp glowing aqua-cerulean glass rim, crystal-clear center
-	vec3 core_tint = vec3(0.45, 0.92, 1.0);
+	vec3 core_tint = vec3(0.46, 0.93, 1.0);
 	vec3 rim_color = vec3(0.14, 0.84, 1.0);
 	vec3 col = mix(core_tint, rim_color, fresnel);
 
-	// Tight, crisp curved Vista-style glossy specular highlight positioned on upper-left rim
-	// so it NEVER washes out the orange goldfish in the center!
-	vec3 l1 = normalize(vec3(-0.58, 0.76, 0.38));
+	// Crisp curved glossy highlight off-center so the goldfish stays 100% crisp inside
+	vec3 l1 = normalize(vec3(-0.56, 0.78, 0.36));
 	vec3 h1 = normalize(l1 + v);
-	float spec1 = pow(max(dot(n, h1), 0.0), 140.0);
-	// Subtle secondary bottom-right caustic rim glint
-	vec3 l2 = normalize(vec3(0.52, -0.45, 0.55));
+	float spec1 = pow(max(dot(n, h1), 0.0), 120.0);
+	vec3 l2 = normalize(vec3(0.50, -0.45, 0.56));
 	vec3 h2 = normalize(l2 + v);
-	float spec2 = pow(max(dot(n, h2), 0.0), 64.0) * 0.35;
+	float spec2 = pow(max(dot(n, h2), 0.0), 56.0) * 0.36;
 
 	ALBEDO = col;
 	ROUGHNESS = 0.03;
 	METALLIC = 0.02;
 	SPECULAR = 0.95;
 
-	// Emission only on thin Fresnel rim + tight specular crescent
-	EMISSION = rim_color * fresnel * 0.58 + vec3(1.0) * (spec1 * 1.15 + spec2 * 0.35);
-
-	// Truly crystal-clear center (~0.13) so the goldfish is 100% sharp, vivid ~0.82 at rim
-	ALPHA = clamp(0.12 + fresnel * 0.72 + spec1 * 0.65, 0.12, 0.92);
+	EMISSION = rim_color * fresnel * 0.54 + vec3(1.0) * (spec1 * 1.15 + spec2 * 0.35);
+	ALPHA = clamp(0.13 + fresnel * 0.72 + spec1 * 0.65, 0.13, 0.92);
 }
