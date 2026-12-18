@@ -22,6 +22,95 @@ var droplet: PlayerDroplet
 var audio: AudioManager
 var hud: GameHUD
 var cam: Camera3D
+var _env: Environment
+var _sky_mat: ShaderMaterial
+var _sun: DirectionalLight3D
+var _next_gate_d: float = TerrainCourse.ZONE_LEN
+var _last_biome_idx: int = -1
+
+const BIOME_TRANS_HALF: float = 130.0
+const BIOMES: Array[Dictionary] = [
+	{
+		"name": "AERO MEADOW",
+		"grass_crest": Color(0.46, 0.76, 0.14),
+		"grass_mid": Color(0.18, 0.56, 0.14),
+		"grass_deep": Color(0.07, 0.34, 0.16),
+		"blade_root": Color(0.08, 0.36, 0.14),
+		"blade_mid": Color(0.20, 0.58, 0.15),
+		"blade_tip": Color(0.54, 0.82, 0.18),
+		"sand_dry": Color(0.76, 0.64, 0.42),
+		"sand_wet": Color(0.62, 0.50, 0.30),
+		"water_shallow": Color(0.12, 0.88, 0.84),
+		"water_mid": Color(0.04, 0.60, 0.86),
+		"water_deep": Color(0.02, 0.25, 0.60),
+		"sky_zenith": Color(0.08, 0.42, 0.92),
+		"sky_mid": Color(0.26, 0.68, 0.98),
+		"sky_horizon": Color(0.68, 0.93, 1.0),
+		"sky_ground": Color(0.24, 0.72, 0.86),
+		"fog": Color(0.58, 0.88, 1.0),
+		"sun": Color(1.0, 0.98, 0.92),
+	},
+	{
+		"name": "TROPICAL ATOLL",
+		"grass_crest": Color(0.44, 0.82, 0.26),
+		"grass_mid": Color(0.12, 0.62, 0.32),
+		"grass_deep": Color(0.04, 0.38, 0.28),
+		"blade_root": Color(0.05, 0.40, 0.28),
+		"blade_mid": Color(0.14, 0.64, 0.32),
+		"blade_tip": Color(0.48, 0.86, 0.28),
+		"sand_dry": Color(0.78, 0.71, 0.54),
+		"sand_wet": Color(0.56, 0.49, 0.34),
+		"water_shallow": Color(0.14, 0.96, 0.86),
+		"water_mid": Color(0.04, 0.74, 0.90),
+		"water_deep": Color(0.02, 0.34, 0.62),
+		"sky_zenith": Color(0.04, 0.54, 0.92),
+		"sky_mid": Color(0.22, 0.80, 0.98),
+		"sky_horizon": Color(0.74, 0.98, 0.98),
+		"sky_ground": Color(0.28, 0.84, 0.88),
+		"fog": Color(0.66, 0.95, 0.97),
+		"sun": Color(1.0, 0.99, 0.92),
+	},
+	{
+		"name": "SUNSET HIGHLANDS",
+		"grass_crest": Color(0.62, 0.43, 0.16),
+		"grass_mid": Color(0.32, 0.38, 0.16),
+		"grass_deep": Color(0.20, 0.30, 0.24),
+		"blade_root": Color(0.22, 0.32, 0.22),
+		"blade_mid": Color(0.34, 0.40, 0.16),
+		"blade_tip": Color(0.68, 0.48, 0.18),
+		"sand_dry": Color(0.92, 0.70, 0.56),
+		"sand_wet": Color(0.64, 0.44, 0.36),
+		"water_shallow": Color(0.36, 0.66, 0.86),
+		"water_mid": Color(0.14, 0.34, 0.72),
+		"water_deep": Color(0.08, 0.14, 0.42),
+		"sky_zenith": Color(0.20, 0.22, 0.62),
+		"sky_mid": Color(0.88, 0.52, 0.56),
+		"sky_horizon": Color(1.0, 0.82, 0.60),
+		"sky_ground": Color(0.76, 0.50, 0.48),
+		"fog": Color(0.96, 0.76, 0.60),
+		"sun": Color(1.0, 0.84, 0.62),
+	},
+	{
+		"name": "CRYSTAL ALPINE",
+		"grass_crest": Color(0.78, 0.94, 0.88),
+		"grass_mid": Color(0.26, 0.68, 0.54),
+		"grass_deep": Color(0.10, 0.42, 0.42),
+		"blade_root": Color(0.10, 0.44, 0.42),
+		"blade_mid": Color(0.28, 0.70, 0.56),
+		"blade_tip": Color(0.82, 0.96, 0.92),
+		"sand_dry": Color(0.84, 0.91, 0.96),
+		"sand_wet": Color(0.54, 0.68, 0.80),
+		"water_shallow": Color(0.46, 0.94, 1.0),
+		"water_mid": Color(0.14, 0.68, 0.96),
+		"water_deep": Color(0.06, 0.30, 0.74),
+		"sky_zenith": Color(0.06, 0.30, 0.82),
+		"sky_mid": Color(0.34, 0.72, 0.98),
+		"sky_horizon": Color(0.82, 0.96, 1.0),
+		"sky_ground": Color(0.44, 0.78, 0.94),
+		"fog": Color(0.76, 0.93, 1.0),
+		"sun": Color(0.94, 0.98, 1.0),
+	},
+]
 
 var _state: String = "title"
 var _stage_num: int = 1
@@ -77,10 +166,12 @@ func _check_screenshot_cli() -> void:
 			_shot_mode = arg.substr(7)
 
 func _setup_environment() -> void:
-	var env := Environment.new()
+	_env = Environment.new()
+	var env := _env
 	env.background_mode = Environment.BG_SKY
 	var sky := Sky.new()
-	var sky_mat := ShaderMaterial.new()
+	_sky_mat = ShaderMaterial.new()
+	var sky_mat := _sky_mat
 	sky_mat.shader = load("res://shaders/frutiger_sky.gdshader")
 	if ResourceLoader.exists("res://assets/sky/kloofendal_1k.hdr"):
 		sky_mat.set_shader_parameter("panorama_tex", load("res://assets/sky/kloofendal_1k.hdr"))
@@ -114,7 +205,8 @@ func _setup_environment() -> void:
 	we.environment = env
 	add_child(we)
 
-	var sun := DirectionalLight3D.new()
+	_sun = DirectionalLight3D.new()
+	var sun := _sun
 	sun.light_color = Color(1.0, 0.99, 0.93)
 	sun.light_energy = 0.96
 	sun.shadow_enabled = true
@@ -150,7 +242,56 @@ func _setup_nodes() -> void:
 	hud.resume_pressed.connect(_on_resume)
 	hud.restart_pressed.connect(_start_new_run)
 	hud.perk_selected.connect(_on_perk_selected)
+	hud.music_toggled.connect(func(on: bool) -> void: audio.set_music_enabled(on))
 	add_child(hud)
+
+	droplet.fish_leaped.connect(func() -> void: audio.play_fish_leap())
+	droplet.fish_reentered.connect(func() -> void: audio.play_fish_reentry())
+
+func _update_biome_atmosphere(player_d: float) -> String:
+	var zlen: float = TerrainCourse.ZONE_LEN
+	var d_clamped: float = maxf(0.0, player_d)
+	var zone_idx: int = int(floor(d_clamped / zlen))
+	var local_d: float = d_clamped - float(zone_idx) * zlen
+
+	var idx_a: int = zone_idx % BIOMES.size()
+	var idx_b: int = (zone_idx + 1) % BIOMES.size()
+
+	# Smooth 260m cross-fade centered on each 1,800m milestone gate (trans_d_start..trans_d_end)!
+	var boundary_d: float = float(zone_idx + 1) * zlen
+	var trans_start: float = boundary_d - BIOME_TRANS_HALF
+	var trans_end: float = boundary_d + BIOME_TRANS_HALF
+
+	var sky_t: float = 0.0
+	var b_a: Dictionary = BIOMES[idx_a]
+	var b_b: Dictionary = BIOMES[idx_b]
+
+	if local_d < BIOME_TRANS_HALF and zone_idx > 0:
+		# Still finishing the second half of the transition from previous biome -> current biome!
+		var prev_idx: int = (zone_idx - 1) % BIOMES.size()
+		b_a = BIOMES[prev_idx]
+		b_b = BIOMES[idx_a]
+		trans_start = float(zone_idx) * zlen - BIOME_TRANS_HALF
+		trans_end = float(zone_idx) * zlen + BIOME_TRANS_HALF
+		sky_t = clampf((d_clamped - trans_start) / (2.0 * BIOME_TRANS_HALF), 0.0, 1.0)
+	elif d_clamped >= trans_start:
+		sky_t = clampf((d_clamped - trans_start) / (2.0 * BIOME_TRANS_HALF), 0.0, 1.0)
+
+	# Smoothstep ease on sky/fog/sun/water
+	var st: float = sky_t * sky_t * (3.0 - 2.0 * sky_t)
+	course.apply_biome_blend(b_a, b_b, trans_start, trans_end, st)
+
+	if _sky_mat:
+		_sky_mat.set_shader_parameter("zenith_color", (b_a["sky_zenith"] as Color).lerp(b_b["sky_zenith"], st))
+		_sky_mat.set_shader_parameter("mid_sky_color", (b_a["sky_mid"] as Color).lerp(b_b["sky_mid"], st))
+		_sky_mat.set_shader_parameter("horizon_color", (b_a["sky_horizon"] as Color).lerp(b_b["sky_horizon"], st))
+		_sky_mat.set_shader_parameter("ground_bounce", (b_a["sky_ground"] as Color).lerp(b_b["sky_ground"], st))
+	if _env:
+		_env.fog_light_color = (b_a["fog"] as Color).lerp(b_b["fog"], st)
+	if _sun:
+		_sun.light_color = (b_a["sun"] as Color).lerp(b_b["sun"], st)
+
+	return str(BIOMES[idx_a]["name"])
 
 func _start_attract() -> void:
 	_state = "title"
@@ -250,7 +391,12 @@ func _start_new_run() -> void:
 
 func _begin_stage(stage_num: int) -> void:
 	_stage_num = stage_num
-	course.build_stage(stage_num)
+	_next_gate_d = TerrainCourse.ZONE_LEN
+	_last_biome_idx = 0
+	course.build_endless_run(stage_num)
+	var bname: String = _update_biome_atmosphere(0.0)
+	hud.show_biome_banner(bname)
+	audio.set_bgm_ducked(false)
 	var start_x: float = course.center_x(0.0)
 	var start_y: float = course.surface_height_at(start_x, 0.0)
 	_pos = Vector3(start_x, start_y, 0.0)
@@ -281,17 +427,26 @@ func _begin_stage(stage_num: int) -> void:
 func _on_pause() -> void:
 	if _state == "play":
 		_state = "pause"
+		audio.set_bgm_ducked(true)
+		audio.update_continuous_loops(0.1, 0.0, false, false, false)
 		hud.show_pause()
 
 func _on_resume() -> void:
 	if _state == "pause":
 		_state = "play"
+		audio.set_bgm_ducked(false)
 		hud.show_gameplay()
 
 func _on_perk_selected(perk_id: String) -> void:
+	# ZERO-RESET endless continuation: apply perk and resume at EXACT _pos, _vel, and _speed!
 	Perks.apply_perk(_stats, _owned_perks, perk_id)
 	audio.play_ring()
-	_begin_stage(_stage_num + 1)
+	audio.set_bgm_ducked(false)
+	hud.set_abilities(bool(_stats["has_jump"]), bool(_stats["has_dash"]))
+	hud.show_gameplay()
+	var bname: String = _update_biome_atmosphere(-_pos.z)
+	hud.show_biome_banner(bname)
+	_state = "play"
 
 func _process(delta: float) -> void:
 	var dt: float = minf(delta, 0.05)
@@ -324,7 +479,9 @@ func _update_attract(dt: float) -> void:
 	var az: float = -_attract_d
 	var ay: float = course.surface_height_at(ax, az)
 	course.update_chunks(az)
+	_update_biome_atmosphere(_attract_d)
 	skyline.update_skyline(dt, Vector3(ax, ay, az), ax)
+	audio.update_continuous_loops(dt, 0.0, false, false, false)
 
 	droplet.global_position = Vector3(ax, ay, az)
 	droplet.update_visual(dt, Vector3(0.0, 0.0, -32.0), sin(_attract_d * 0.04) * 0.35, true, false, false, ay, false)
@@ -383,14 +540,24 @@ func _update_gameplay(dt: float) -> void:
 
 	_update_camera(dt, steer)
 
-	var progress: float = clampf(-_pos.z / course.course_length, 0.0, 1.0)
-	hud.update_stats(_stage_num, progress, int(round(_speed * 3.6)), _coins, _dash_cd / DASH_COOLDOWN)
+	var d_now: float = maxf(0.0, -_pos.z)
+	var biome_name: String = _update_biome_atmosphere(d_now)
+	var speed_kmh: float = _speed * 3.6
+	audio.update_continuous_loops(dt, speed_kmh, _slamming, _in_water, true)
 
-	if _pos.z <= course.finish_z:
+	var zone_start_d: float = _next_gate_d - TerrainCourse.ZONE_LEN
+	var progress: float = clampf((d_now - zone_start_d) / TerrainCourse.ZONE_LEN, 0.0, 1.0)
+	hud.update_stats(_stage_num, progress, int(round(speed_kmh)), _coins, _dash_cd / DASH_COOLDOWN, biome_name)
+
+	if d_now >= _next_gate_d:
+		_next_gate_d += TerrainCourse.ZONE_LEN
+		_stage_num += 1
 		_state = "perk"
-		audio.play_ring()
+		audio.play_biome_gate()
+		audio.set_bgm_ducked(true)
+		audio.update_continuous_loops(0.1, 0.0, false, false, false)
 		var choices: Array[Dictionary] = Perks.pick_choices(_owned_perks, 3)
-		hud.show_perks(_stage_num, choices, _coins)
+		hud.show_perks(_stage_num - 1, choices, _coins)
 
 func _handle_tree_collision(tree: Dictionary) -> void:
 	_hp = maxi(0, _hp - 1)
@@ -547,7 +714,7 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 			if _air_time >= 0.22 and slope < -0.04 and (angle_deg < PERFECT_ANGLE_DEG or _was_slamming_air):
 				_speed += PERFECT_BOOST * float(_stats["landing_boost"]) + impact * 0.42
 				droplet.trigger_squash(clampf(0.85 + impact * 0.025, 0.85, 1.40))
-				audio.play_land(true)
+				audio.play_land(true, clampf(impact / 28.0, 0.35, 1.0))
 				hud.show_toast("PERFECT LANDING")
 			elif _air_time >= 0.18:
 				droplet.trigger_squash(clampf(0.45 + impact * 0.028, 0.45, 1.25))
@@ -556,7 +723,7 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 				elif slope > 0.06:
 					_speed = maxf(MIN_SPEED, _speed * 0.88)
 				droplet.trigger_squash(clampf(impact / 26.0, 0.45, 1.0))
-				audio.play_land(false)
+				audio.play_land(false, clampf(impact / 28.0, 0.25, 1.0))
 
 			_slamming = false
 			_prev_slam = false
@@ -581,27 +748,3 @@ func _update_camera(dt: float, steer: float) -> void:
 	# Lifted framing keeping droplet cleanly ~30-34% up from bottom edge (comfortably above bottom HUD!)
 	var uphill_drop: float = clampf(slope * 3.4, 0.0, 1.5)
 	var speed_pullback: float = clampf((_speed - 18.0) * 0.075, 0.0, 2.8)
-	var desired_pos := Vector3(
-		_pos.x + steer * 0.70,
-		_pos.y + 5.2 - uphill_drop + minf(air_h * 0.18, 2.2),
-		_pos.z + 11.4 + speed_pullback
-	)
-	var desired_look := Vector3(
-		_pos.x + steer * 1.4,
-		_pos.y + 2.4 + clampf(slope * 3.0, -1.4, 2.0),
-		_pos.z - 22.0
-	)
-
-	var follow_t: float = minf(1.0, dt * 13.0)
-	_cam_pos = _cam_pos.lerp(desired_pos, follow_t)
-	_cam_pos.x = clampf(_cam_pos.x, _pos.x - 1.8, _pos.x + 1.8)
-	var cam_floor: float = course.surface_height_at(_cam_pos.x, _cam_pos.z) + 2.6
-	_cam_pos.y = maxf(cam_floor, clampf(_cam_pos.y, _pos.y + 3.6, _pos.y + 9.2))
-	_cam_pos.z = clampf(_cam_pos.z, _pos.z + 10.0, _pos.z + 15.8)
-
-	_cam_look = _cam_look.lerp(desired_look, minf(1.0, dt * 14.5))
-	cam.global_position = _cam_pos
-	_safe_look(_cam_look)
-
-	var target_fov: float = clampf(66.0 + (_speed - 18.0) * 0.30, 66.0, 79.0)
-	cam.fov = lerpf(cam.fov, target_fov, minf(1.0, dt * 6.0))

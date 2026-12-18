@@ -6,6 +6,7 @@ signal pause_pressed
 signal resume_pressed
 signal restart_pressed
 signal perk_selected(perk_id: String)
+signal music_toggled(enabled: bool)
 
 var steer_value: float = 0.0
 var drop_held: bool = false
@@ -34,6 +35,10 @@ var _coins_lbl: Label
 var _progress_bar: ProgressBar
 var _toast_lbl: Label
 var _toast_timer: float = 0.0
+var _biome_banner: Label
+var _biome_banner_timer: float = 0.0
+var _music_btn: Button
+var _music_on: bool = true
 var _gameover_sub: Label
 
 var _steer_track: Panel
@@ -176,8 +181,8 @@ func _build_ui() -> void:
 	_steer_track.anchor_bottom = 1.0
 	_steer_track.offset_left = 48
 	_steer_track.offset_right = 468
-	_steer_track.offset_top = -188
-	_steer_track.offset_bottom = -94
+	_steer_track.offset_top = -324
+	_steer_track.offset_bottom = -230
 	_steer_track.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_steer_track.add_theme_stylebox_override("panel", _make_wispy_style(0.09, 0.45, 47, 1))
 	_hud_root.add_child(_steer_track)
@@ -208,8 +213,8 @@ func _build_ui() -> void:
 	_drop_btn.anchor_bottom = 1.0
 	_drop_btn.offset_left = -222
 	_drop_btn.offset_right = -54
-	_drop_btn.offset_top = -246
-	_drop_btn.offset_bottom = -78
+	_drop_btn.offset_top = -346
+	_drop_btn.offset_bottom = -178
 	_hud_root.add_child(_drop_btn)
 
 	_jump_btn = _make_action_ring("JUMP", Vector2(124, 124), 62)
@@ -219,8 +224,8 @@ func _build_ui() -> void:
 	_jump_btn.anchor_bottom = 1.0
 	_jump_btn.offset_left = -200
 	_jump_btn.offset_right = -76
-	_jump_btn.offset_top = -396
-	_jump_btn.offset_bottom = -272
+	_jump_btn.offset_top = -496
+	_jump_btn.offset_bottom = -372
 	_jump_btn.visible = false
 	_hud_root.add_child(_jump_btn)
 
@@ -231,8 +236,8 @@ func _build_ui() -> void:
 	_dash_btn.anchor_bottom = 1.0
 	_dash_btn.offset_left = -356
 	_dash_btn.offset_right = -232
-	_dash_btn.offset_top = -340
-	_dash_btn.offset_bottom = -216
+	_dash_btn.offset_top = -440
+	_dash_btn.offset_bottom = -316
 	_dash_btn.visible = false
 	_hud_root.add_child(_dash_btn)
 
@@ -248,6 +253,19 @@ func _build_ui() -> void:
 	_dash_cd_bar.add_theme_stylebox_override("background", _make_wispy_style(0.16, 0.25, 3, 0))
 	_dash_cd_bar.add_theme_stylebox_override("fill", _make_wispy_style(0.85, 0.9, 3, 0))
 	_dash_btn.add_child(_dash_cd_bar)
+
+	# Wispy Biome Transition Banner
+	_biome_banner = Label.new()
+	_biome_banner.anchor_left = 0.08
+	_biome_banner.anchor_right = 0.92
+	_biome_banner.anchor_top = 0.16
+	_biome_banner.anchor_bottom = 0.24
+	_biome_banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_biome_banner.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_biome_banner.modulate.a = 0.0
+	_biome_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_style_label(_biome_banner, 42, Color(1.0, 1.0, 1.0, 0.96))
+	_hud_root.add_child(_biome_banner)
 
 	_build_title_overlay()
 	_build_perk_overlay()
@@ -377,8 +395,8 @@ func _build_pause_overlay() -> void:
 	var card := PanelContainer.new()
 	card.anchor_left = 0.14
 	card.anchor_right = 0.86
-	card.anchor_top = 0.33
-	card.anchor_bottom = 0.65
+	card.anchor_top = 0.27
+	card.anchor_bottom = 0.71
 	card.add_theme_stylebox_override("panel", _make_wispy_style(0.16, 0.62, 34, 2))
 	_pause_overlay.add_child(card)
 
@@ -409,6 +427,20 @@ func _build_pause_overlay() -> void:
 		res_btn.add_theme_font_override("font", _font_bold)
 	res_btn.pressed.connect(func() -> void: resume_pressed.emit())
 	vb.add_child(res_btn)
+
+	_music_btn = Button.new()
+	_music_btn.text = "MUSIC: ON"
+	_music_btn.custom_minimum_size = Vector2(0, 82)
+	_music_btn.add_theme_stylebox_override("normal", _make_wispy_style(0.16, 0.68, 41, 1))
+	_music_btn.add_theme_font_size_override("font_size", 28)
+	if _font_bold:
+		_music_btn.add_theme_font_override("font", _font_bold)
+	_music_btn.pressed.connect(func() -> void:
+		_music_on = not _music_on
+		_music_btn.text = "MUSIC: ON" if _music_on else "MUSIC: OFF"
+		music_toggled.emit(_music_on)
+	)
+	vb.add_child(_music_btn)
 
 	var rst_btn := Button.new()
 	rst_btn.text = "RESTART"
@@ -510,7 +542,7 @@ func show_perks(stage_num: int, choices: Array[Dictionary], coins_count: int) ->
 	_hud_root.visible = false
 	_perk_overlay.visible = true
 	_reset_touches()
-	_perk_sub_lbl.text = "Stage %d Clear · %d Bubbles · Pick a Perk" % [stage_num, coins_count]
+	_perk_sub_lbl.text = "Zone %d Milestone · %d Bubbles · Pick a Perk" % [stage_num, coins_count]
 
 	for ch in _perk_cards_box.get_children():
 		ch.queue_free()
@@ -554,8 +586,11 @@ func update_hearts(hp: int, max_hp: int = 3) -> void:
 		s += "♥" if i < hp else "♡"
 	_hearts_lbl.text = s
 
-func update_stats(stage_num: int, progress_01: float, speed_kmh: int, coins_count: int, dash_cd_frac: float) -> void:
-	_stage_lbl.text = "STAGE %02d" % stage_num
+func update_stats(stage_num: int, progress_01: float, speed_kmh: int, coins_count: int, dash_cd_frac: float, biome_name: String = "") -> void:
+	if biome_name != "":
+		_stage_lbl.text = "ZONE %02d · %s" % [stage_num, biome_name]
+	else:
+		_stage_lbl.text = "ZONE %02d" % stage_num
 	_progress_bar.value = clampf(progress_01 * 100.0, 0.0, 100.0)
 	_speed_lbl.text = "%d KM/H" % speed_kmh
 	_coins_lbl.text = "○ %d" % coins_count
@@ -567,6 +602,11 @@ func show_toast(msg: String) -> void:
 	_toast_lbl.modulate.a = 1.0
 	_toast_timer = 1.15
 
+func show_biome_banner(biome_name: String) -> void:
+	if _biome_banner:
+		_biome_banner.text = biome_name
+		_biome_banner_timer = 3.2
+
 func consume_one_shot_inputs() -> void:
 	jump_pressed = false
 	dash_pressed = false
@@ -575,6 +615,11 @@ func _process(delta: float) -> void:
 	if _toast_timer > 0.0:
 		_toast_timer -= delta
 		_toast_lbl.modulate.a = clampf(_toast_timer * 1.4, 0.0, 1.0)
+	if _biome_banner_timer > 0.0:
+		_biome_banner_timer = maxf(0.0, _biome_banner_timer - delta)
+		var b_in: float = clampf((3.2 - _biome_banner_timer) * 2.5, 0.0, 1.0)
+		var b_out: float = clampf(_biome_banner_timer * 1.1, 0.0, 1.0)
+		_biome_banner.modulate.a = minf(b_in, b_out)
 
 	if _is_playing and _steer_touch_idx == -1:
 		var kb_steer: float = 0.0

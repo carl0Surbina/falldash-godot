@@ -1,6 +1,9 @@
 class_name PlayerDroplet
 extends Node3D
 
+signal fish_leaped
+signal fish_reentered
+
 var center_pivot: Node3D
 var shell_pivot: Node3D
 var droplet_mesh: MeshInstance3D
@@ -560,6 +563,7 @@ func update_visual(dt: float, vel: Vector3, steer: float, grounded: bool, slammi
 		_wobble_pulse = 0.09
 		fish_splash_particles.restart()
 		fish_splash_particles.emitting = true
+		fish_leaped.emit()
 
 	var fish_y: float = sin(_swim_time * 0.65) * 0.045
 	var fish_pitch: float = clampf(vel.y * 0.020, -0.35, 0.35) if not grounded else 0.0
@@ -576,6 +580,7 @@ func update_visual(dt: float, vel: Vector3, steer: float, grounded: bool, slammi
 			_wobble_pulse = 0.11
 			fish_splash_particles.restart()
 			fish_splash_particles.emitting = true
+			fish_reentered.emit()
 		else:
 			# Energetic dolphin-style leap (~2.0m above droplet!) with snappy launch & nose-first dive back in!
 			var arc: float = sin(_hop_t * PI)
