@@ -1,4 +1,9 @@
-.godot/
 *.apk
-previews/
+*.idsig
 *.import
+*.jks
+*.keystore
+*.zip
+.godot/
+keystore.env
+previews/

@@ -2,26 +2,31 @@ class_name TerrainCourse
 extends Node3D
 
 const CHUNK_LEN: float = 48.0
-const STEP_X: float = 3.5
-const STEP_Z: float = 3.0
-const CELLS_X: int = 64
-const CELLS_Z: int = 16
-const POOL_CHUNKS: int = 13
+const STEP_X: float = 2.2
+const STEP_Z: float = 2.0
+const CELLS_X: int = 96
+const CELLS_Z: int = 24
+const POOL_CHUNKS: int = 14
+const GRASS_TUFTS_PER_CHUNK: int = 3000
 
 var course_length: float = 1200.0
 var finish_z: float = -1200.0
 var stage_seed: int = 3918
 
 var _grass_mat: ShaderMaterial
+var _blade_mat: ShaderMaterial
+var _blade_mesh: ArrayMesh
 var _water_mat: ShaderMaterial
 var _ring_mat: ShaderMaterial
-var _coin_mat: StandardMaterial3D
+var _pickup_mat: ShaderMaterial
 var _pole_mat: StandardMaterial3D
 var _chunks: Array[Dictionary] = []
 
 var _knolls: Array[Dictionary] = []
 var water_pools: Array[Dictionary] = []
 var rideables: Array[Dictionary] = []
+var tree_trunks: Array[Dictionary] = []
+var _used_pickup_zones: Array[Dictionary] = []
 var boost_rings: Array[Dictionary] = []
 var coins: Array[Dictionary] = []
 
@@ -33,18 +38,89 @@ var _finish_root: Node3D
 
 var _tree_scenes: Array[PackedScene] = []
 var _rock_scenes: Array[PackedScene] = []
-var _coin_mesh: Mesh
+var _pickup_mesh: Mesh
 
 func _ready() -> void:
 	_init_materials_and_assets()
 	_init_containers()
 	_init_chunk_pool()
 
+func _build_grass_cluster_mesh() -> ArrayMesh:
+	# 7 slender, tapered, gently arched 3D grass blades fanned out per cluster (lush furry meadow!)
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var indices := PackedInt32Array()
+
+	var blade_count: int = 7
+	var vi: int = 0
+	for b in range(blade_count):
+		var ang: float = (float(b) / float(blade_count)) * TAU + float(b % 2) * 0.28
+		var ca: float = cos(ang)
+		var sa: float = sin(ang)
+		var ox: float = ca * 0.10
+		var oz: float = sa * 0.10
+		# Tangent across blade width (perpendicular to lean direction)
+		var tx: float = -sa
+		var tz: float = ca
+
+		var w: float = 0.044 + float(b % 3) * 0.009
+		var h: float = 0.78 + float((b * 3) % 5) * 0.11
+		var lean: float = 0.28 + float(b % 3) * 0.10
+		var n := Vector3(ca * 0.35, 0.92, sa * 0.35).normalized()
+
+		# 3-segment curved tapered blade (7 verts: 2 base, 2 lower-mid, 2 upper-mid, 1 sharp tip)
+		var y1: float = h * 0.36
+		var y2: float = h * 0.72
+		var l1: float = lean * 0.20
+		var l2: float = lean * 0.58
+
+		verts.append(Vector3(ox - tx * w, 0.0, oz - tz * w))
+		verts.append(Vector3(ox + tx * w, 0.0, oz + tz * w))
+		verts.append(Vector3(ox + ca * l1 - tx * w * 0.78, y1, oz + sa * l1 - tz * w * 0.78))
+		verts.append(Vector3(ox + ca * l1 + tx * w * 0.78, y1, oz + sa * l1 + tz * w * 0.78))
+		verts.append(Vector3(ox + ca * l2 - tx * w * 0.42, y2, oz + sa * l2 - tz * w * 0.42))
+		verts.append(Vector3(ox + ca * l2 + tx * w * 0.42, y2, oz + sa * l2 + tz * w * 0.42))
+		verts.append(Vector3(ox + ca * lean, h, oz + sa * lean))
+
+		for _k in range(7):
+			norms.append(n)
+		uvs.append(Vector2(0.0, 0.0))
+		uvs.append(Vector2(1.0, 0.0))
+		uvs.append(Vector2(0.0, 0.36))
+		uvs.append(Vector2(1.0, 0.36))
+		uvs.append(Vector2(0.0, 0.72))
+		uvs.append(Vector2(1.0, 0.72))
+		uvs.append(Vector2(0.5, 1.0))
+
+		indices.append_array([
+			vi, vi + 1, vi + 2, vi + 1, vi + 3, vi + 2,
+			vi + 2, vi + 3, vi + 4, vi + 3, vi + 5, vi + 4,
+			vi + 4, vi + 5, vi + 6
+		])
+		vi += 7
+
+	var arr: Array = []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_NORMAL] = norms
+	arr[Mesh.ARRAY_TEX_UV] = uvs
+	arr[Mesh.ARRAY_INDEX] = indices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	return mesh
+
 func _init_materials_and_assets() -> void:
 	_grass_mat = ShaderMaterial.new()
 	_grass_mat.shader = load("res://shaders/frutiger_grass.gdshader")
 	_grass_mat.set_shader_parameter("grass_albedo", load("res://assets/textures/grass_color.jpg"))
 	_grass_mat.set_shader_parameter("grass_normal", load("res://assets/textures/grass_normal.jpg"))
+	_grass_mat.set_shader_parameter("rock_albedo", load("res://assets/textures/rock_color.jpg"))
+	_grass_mat.set_shader_parameter("rock_normal", load("res://assets/textures/rock_normal.jpg"))
+
+	_blade_mat = ShaderMaterial.new()
+	_blade_mat.shader = load("res://shaders/grass_blade.gdshader")
+	_blade_mesh = _build_grass_cluster_mesh()
 
 	_water_mat = ShaderMaterial.new()
 	_water_mat.shader = load("res://shaders/water_pool.gdshader")
@@ -52,29 +128,23 @@ func _init_materials_and_assets() -> void:
 	_ring_mat = ShaderMaterial.new()
 	_ring_mat.shader = load("res://shaders/boost_ring.gdshader")
 
-	_coin_mat = StandardMaterial3D.new()
-	_coin_mat.albedo_color = Color(1.0, 0.78, 0.12)
-	_coin_mat.emission_enabled = true
-	_coin_mat.emission = Color(1.0, 0.80, 0.22)
-	_coin_mat.emission_energy_multiplier = 0.35
-	_coin_mat.metallic = 0.65
-	_coin_mat.roughness = 0.14
-	_coin_mat.clearcoat_enabled = true
+	_pickup_mat = ShaderMaterial.new()
+	_pickup_mat.shader = load("res://shaders/pickup_orb.gdshader")
 
 	_pole_mat = StandardMaterial3D.new()
-	_pole_mat.albedo_color = Color(0.92, 0.99, 1.0)
+	_pole_mat.albedo_color = Color(0.94, 0.99, 1.0)
 	_pole_mat.emission_enabled = true
-	_pole_mat.emission = Color(0.35, 0.90, 1.0)
-	_pole_mat.emission_energy_multiplier = 0.45
-	_pole_mat.roughness = 0.15
-	_pole_mat.metallic = 0.2
+	_pole_mat.emission = Color(0.28, 0.88, 1.0)
+	_pole_mat.emission_energy_multiplier = 0.42
+	_pole_mat.roughness = 0.14
+	_pole_mat.metallic = 0.18
 
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = 0.62
-	cyl.bottom_radius = 0.62
-	cyl.height = 0.22
-	cyl.radial_segments = 16
-	_coin_mesh = cyl
+	var orb := SphereMesh.new()
+	orb.radius = 0.68
+	orb.height = 1.36
+	orb.radial_segments = 18
+	orb.rings = 12
+	_pickup_mesh = orb
 
 	for p in [
 		"res://assets/models/CommonTree_1.gltf",
@@ -114,7 +184,18 @@ func _init_chunk_pool() -> void:
 		mi.material_override = _grass_mat
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mi)
-		_chunks.append({"node": mi, "index": -999999})
+
+		var g_mmi := MultiMeshInstance3D.new()
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = _blade_mesh
+		mm.instance_count = GRASS_TUFTS_PER_CHUNK
+		g_mmi.multimesh = mm
+		g_mmi.material_override = _blade_mat
+		g_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(g_mmi)
+
+		_chunks.append({"node": mi, "grass": g_mmi, "index": -999999})
 
 func build_stage(stage_num: int) -> void:
 	stage_seed = (stage_num * 1664525 + 1013904223) & 0x7fffffff
@@ -130,6 +211,8 @@ func build_stage(stage_num: int) -> void:
 	_knolls.clear()
 	water_pools.clear()
 	rideables.clear()
+	tree_trunks.clear()
+	_used_pickup_zones.clear()
 	boost_rings.clear()
 	coins.clear()
 
@@ -140,8 +223,9 @@ func build_stage(stage_num: int) -> void:
 	rng.seed = stage_seed
 
 	_build_knolls(rng)
-	# Order matters: water pools BEFORE props so zero trees/rocks ever overlap water!
-	_build_water_pools(rng)
+	# 1. Define carved lagoon basins FIRST so terrain heightfield, flat water, props & grass all agree!
+	_define_water_lagoons(rng)
+	_spawn_all_flat_lagoons()
 	_build_boost_rings(rng)
 	_build_props(rng)
 	_build_coin_formations(rng)
@@ -161,24 +245,21 @@ func _build_knolls(rng: RandomNumberGenerator) -> void:
 		var cx: float = center_x(d) + rng.randf_range(-26.0, 26.0)
 		var rx: float = rng.randf_range(16.0, 34.0)
 		var rz: float = rng.randf_range(18.0, 38.0)
-		var amp: float = rng.randf_range(3.2, 7.6) * (1.0 if rng.randf() > 0.25 else -0.65)
+		var amp: float = rng.randf_range(3.2, 7.2) * (1.0 if rng.randf() > 0.25 else -0.6)
 		_knolls.append({"x": cx, "z": -d, "rx": rx, "rz": rz, "amp": amp})
 		d += rng.randf_range(38.0, 68.0)
 
-func height_at(x: float, z: float) -> float:
+func _base_height_at(x: float, z: float) -> float:
 	var d: float = -z
-	# Smooth downhill macro slope + Haste-style asymmetric rolling swells
 	var base_drop: float = -d * 0.115
-	var wave1: float = sin(d * 0.048 + 0.6) * 5.8 + sin(d * 0.096 + 1.2) * 1.65
-	var wave2: float = cos(d * 0.023 - 0.4) * 4.4
+	var wave1: float = sin(d * 0.048 + 0.6) * 5.6 + sin(d * 0.096 + 1.2) * 1.5
+	var wave2: float = cos(d * 0.023 - 0.4) * 4.2
 	var lateral_dx: float = x - center_x(d)
-	# Gentle valley bowl keeping player centered naturally + side rolling hills
 	var bowl: float = minf(18.0, (lateral_dx * lateral_dx) * 0.0028)
-	var cross_roll: float = sin(x * 0.055 + d * 0.018) * 2.1 + cos(x * 0.032 - d * 0.026) * 1.6
+	var cross_roll: float = sin(x * 0.055 + d * 0.018) * 2.0 + cos(x * 0.032 - d * 0.026) * 1.5
 
 	var h: float = base_drop + wave1 + wave2 + bowl + cross_roll
 
-	# Add nearby deterministic domes/knolls
 	for k in _knolls:
 		var dz: float = z - float(k["z"])
 		if absf(dz) > float(k["rz"]) * 1.6:
@@ -192,22 +273,132 @@ func height_at(x: float, z: float) -> float:
 		if r2 < 2.2:
 			h += float(k["amp"]) * exp(-r2 * 1.65)
 
-	# Keep spawn runway smooth for first 28m
 	if d < 28.0:
 		var blend: float = clampf(d / 28.0, 0.0, 1.0)
 		var smooth_b: float = blend * blend * (3.0 - 2.0 * blend)
 		h = lerpf(-d * 0.08, h, smooth_b)
 	return h
 
-func slope_at(x: float, z: float) -> float:
-	# Slope along forward direction (-Z): positive = uphill, negative = downhill
+func _define_water_lagoons(rng: RandomNumberGenerator) -> void:
+	var d: float = 96.0
+	var idx: int = 0
+	while d < course_length - 120.0:
+		var cx: float = center_x(d) + (2.5 if idx == 0 else rng.randf_range(-7.0, 7.0))
+		var wz: float = -d
+		var rx: float = 17.5 if idx == 0 else rng.randf_range(15.0, 20.0)
+		var rz: float = 24.0 if idx == 0 else rng.randf_range(21.0, 28.0)
+		var base_h: float = _base_height_at(cx, wz)
+		var water_level: float = base_h - 1.35
+		# First lagoon has sandy beach on left/front and sculpted rocky cliff bank on right/back (matches mockup!)
+		var cliff_side: float = 1.0 if (idx % 2 == 0) else -1.0
+		water_pools.append({
+			"x": cx, "z": wz, "rx": rx, "rz": rz,
+			"water_level": water_level, "cliff_side": cliff_side
+		})
+		idx += 1
+		d += rng.randf_range(160.0, 220.0)
+
+func _organic_lagoon_r(dx: float, dz: float, rx: float, rz: float) -> float:
+	var nx: float = dx / rx
+	var nz: float = dz / rz
+	var r: float = sqrt(nx * nx + nz * nz)
+	var ang: float = atan2(nz, nx)
+	var wobble: float = 1.0 + 0.11 * sin(ang * 2.0 + 0.65) + 0.06 * cos(ang * 3.0 - 0.5)
+	return r / wobble
+
+func height_at(x: float, z: float) -> float:
+	var h: float = _base_height_at(x, z)
+	for p in water_pools:
+		var dz: float = z - float(p["z"])
+		var rz: float = float(p["rz"])
+		if absf(dz) > rz * 2.2:
+			continue
+		var dx: float = x - float(p["x"])
+		var rx: float = float(p["rx"])
+		if absf(dx) > rx * 2.2:
+			continue
+
+		var r: float = _organic_lagoon_r(dx, dz, rx, rz)
+		if r >= 1.95:
+			continue
+
+		var wl: float = float(p["water_level"])
+		var cs: float = float(p["cliff_side"])
+		# Direction weight toward the cliff bank (right/back arc of the lagoon)
+		var dir_x: float = (dx / maxf(1.0, rx)) * cs
+		var dir_z: float = -(dz / maxf(1.0, rz)) # +1 toward back (-Z)
+		var cliff_sector: float = smoothstep(0.05, 0.72, dir_x * 0.82 + dir_z * 0.45)
+
+		if r < 1.0:
+			# Carved concave underwater sandy basin floor
+			var bowl_depth: float = 3.7 * (1.0 - r * r)
+			var floor_y: float = wl - bowl_depth
+			# Blend cleanly near rim so beach side slopes gently into water while cliff side drops sharply
+			var rim_t: float = smoothstep(0.68, 1.0, r)
+			var rim_target: float = lerpf(wl + 0.08, wl + 0.85, cliff_sector)
+			var carved_y: float = lerpf(floor_y, rim_target, rim_t)
+			h = minf(h, carved_y)
+		else:
+			# Outside lagoon rim (r in 1.0..1.95)
+			var blend_out: float = 1.0 - smoothstep(1.0, 1.92, r)
+			# Beach side: gentle golden sand shore rising smoothly from waterline
+			var beach_y: float = wl + smoothstep(1.0, 1.55, r) * 1.95
+			# Cliff side: steep sculpted rocky bluff rising +6.2m right off the water edge!
+			var cliff_wall: float = wl + 0.65 + smoothstep(1.0, 1.24, r) * 5.8
+			var bank_y: float = lerpf(beach_y, cliff_wall, cliff_sector)
+			# Add subtle craggy rocky variation along the cliff wall
+			if cliff_sector > 0.25 and r < 1.45:
+				bank_y += (sin(x * 0.75 + z * 0.65) * 0.42 + cos(x * 1.3 - z * 0.9) * 0.25) * cliff_sector
+			h = lerpf(h, bank_y, blend_out * blend_out * (3.0 - 2.0 * blend_out))
+
+	return h
+
+func _lagoon_info_at(x: float, z: float) -> Vector2:
+	# Returns Vector2(rel_height_to_water, lagoon_mask) for tri-zone terrain vertex colors
+	var best_mask: float = 0.0
+	var best_rel: float = 5.0
+	for p in water_pools:
+		var dz: float = z - float(p["z"])
+		var rz: float = float(p["rz"])
+		if absf(dz) > rz * 1.9:
+			continue
+		var dx: float = x - float(p["x"])
+		var rx: float = float(p["rx"])
+		if absf(dx) > rx * 1.9:
+			continue
+		var r: float = _organic_lagoon_r(dx, dz, rx, rz)
+		if r < 1.65:
+			var mask: float = 1.0 - smoothstep(1.18, 1.60, r)
+			if mask > best_mask:
+				best_mask = mask
+				best_rel = height_at(x, z) - float(p["water_level"])
+	return Vector2(best_rel, best_mask)
+
+func water_level_at(x: float, z: float) -> float:
+	for p in water_pools:
+		var dx: float = x - float(p["x"])
+		var dz: float = z - float(p["z"])
+		var r: float = _organic_lagoon_r(dx, dz, float(p["rx"]), float(p["rz"]))
+		if r < 1.15:
+			var wl: float = float(p["water_level"])
+			if height_at(x, z) < wl:
+				return wl
+	return -99999.0
+
+func surface_height_at(x: float, z: float) -> float:
+	var gy: float = height_at(x, z)
+	var wl: float = water_level_at(x, z)
+	return maxf(gy, wl)
+
+func surface_slope_at(x: float, z: float) -> float:
 	var eps: float = 0.75
-	var h_ahead: float = height_at(x, z - eps)
-	var h_behind: float = height_at(x, z + eps)
-	return (h_ahead - h_behind) / (2.0 * eps)
+	return (surface_height_at(x, z - eps) - surface_height_at(x, z + eps)) / (2.0 * eps)
+
+func slope_at(x: float, z: float) -> float:
+	return surface_slope_at(x, z)
 
 func normal_at(x: float, z: float) -> Vector3:
-	var eps: float = 0.85
+	var eps: float = 0.75
 	var hx: float = height_at(x + eps, z) - height_at(x - eps, z)
 	var hz: float = height_at(x, z + eps) - height_at(x, z - eps)
 	return Vector3(-hx, 2.0 * eps, -hz).normalized()
@@ -228,13 +419,29 @@ func update_chunks(player_z: float) -> void:
 	for idx in needed:
 		if reused.has(idx):
 			continue
-		# Find a free/out-of-range chunk to recycle
 		for c in _chunks:
 			var cur_idx: int = int(c["index"])
 			if not (cur_idx in needed):
 				_rebuild_chunk_mesh(c["node"] as MeshInstance3D, idx)
+				_rebuild_chunk_grass(c["grass"] as MultiMeshInstance3D, idx)
 				c["index"] = idx
 				break
+
+	for c in _chunks:
+		var idx: int = int(c["index"])
+		var g_mmi := c["grass"] as MultiMeshInstance3D
+		var dist_c: int = idx - player_chunk
+		if dist_c >= -1 and dist_c <= 9:
+			g_mmi.visible = true
+			var max_c: int = int(c.get("grass_count", GRASS_TUFTS_PER_CHUNK))
+			if dist_c <= 2:
+				g_mmi.multimesh.visible_instance_count = max_c
+			elif dist_c <= 5:
+				g_mmi.multimesh.visible_instance_count = int(max_c * 0.55)
+			else:
+				g_mmi.multimesh.visible_instance_count = int(max_c * 0.28)
+		else:
+			g_mmi.visible = false
 
 func _rebuild_chunk_mesh(mi: MeshInstance3D, chunk_idx: int) -> void:
 	var z_start: float = -float(chunk_idx) * CHUNK_LEN
@@ -244,13 +451,16 @@ func _rebuild_chunk_mesh(mi: MeshInstance3D, chunk_idx: int) -> void:
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
 	var uvs := PackedVector2Array()
+	var colors := PackedColorArray()
 	var indices := PackedInt32Array()
 
 	var vx_count: int = CELLS_X + 1
 	var vz_count: int = CELLS_Z + 1
-	verts.resize(vx_count * vz_count)
-	norms.resize(vx_count * vz_count)
-	uvs.resize(vx_count * vz_count)
+	var total: int = vx_count * vz_count
+	verts.resize(total)
+	norms.resize(total)
+	uvs.resize(total)
+	colors.resize(total)
 
 	for iz in range(vz_count):
 		var wz: float = z_start - float(iz) * STEP_Z
@@ -261,6 +471,9 @@ func _rebuild_chunk_mesh(mi: MeshInstance3D, chunk_idx: int) -> void:
 			verts[vi] = Vector3(wx, wy, wz)
 			norms[vi] = normal_at(wx, wz)
 			uvs[vi] = Vector2(wx * 0.08, wz * 0.08)
+			var linfo: Vector2 = _lagoon_info_at(wx, wz)
+			var rel_enc: float = clampf((linfo.x + 5.0) / 10.0, 0.0, 1.0)
+			colors[vi] = Color(rel_enc, linfo.y, 0.0, 1.0)
 
 	indices.resize(CELLS_X * CELLS_Z * 6)
 	var ii: int = 0
@@ -270,7 +483,6 @@ func _rebuild_chunk_mesh(mi: MeshInstance3D, chunk_idx: int) -> void:
 			var b: int = a + 1
 			var c: int = a + vx_count
 			var d: int = c + 1
-			# Godot CW winding for +Y up front-facing triangles
 			indices[ii] = a
 			indices[ii + 1] = c
 			indices[ii + 2] = b
@@ -284,50 +496,88 @@ func _rebuild_chunk_mesh(mi: MeshInstance3D, chunk_idx: int) -> void:
 	arrays[Mesh.ARRAY_VERTEX] = verts
 	arrays[Mesh.ARRAY_NORMAL] = norms
 	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_COLOR] = colors
 	arrays[Mesh.ARRAY_INDEX] = indices
 
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	mi.mesh = mesh
 
-func _build_water_pools(rng: RandomNumberGenerator) -> void:
-	var d: float = 110.0
-	while d < course_length - 120.0:
-		# Place water pools in gentle valleys / downhill basins
-		var cx: float = center_x(d) + rng.randf_range(-10.0, 10.0)
-		var wz: float = -d
-		var rx: float = rng.randf_range(9.5, 14.5)
-		var rz: float = rng.randf_range(16.0, 26.0)
-		water_pools.append({"x": cx, "z": wz, "rx": rx, "rz": rz})
-		_spawn_conforming_water_mesh(cx, wz, rx, rz)
-		d += rng.randf_range(155.0, 225.0)
+func _rebuild_chunk_grass(g_mmi: MultiMeshInstance3D, chunk_idx: int) -> void:
+	var mm := g_mmi.multimesh
+	var rng := RandomNumberGenerator.new()
+	rng.seed = (stage_seed ^ (chunk_idx * 73856093)) & 0x7fffffff
 
-func _spawn_conforming_water_mesh(cx: float, cz: float, rx: float, rz: float) -> void:
-	# Subdivided terrain-conforming grid so water hugs the hills cleanly (no bowtie clipping!)
-	var seg_x: int = 16
-	var seg_z: int = 20
+	var z_start: float = -float(chunk_idx) * CHUNK_LEN
+	var count: int = 0
+	var attempts: int = 0
+	while count < GRASS_TUFTS_PER_CHUNK and attempts < GRASS_TUFTS_PER_CHUNK * 3:
+		attempts += 1
+		var wz: float = z_start - rng.randf_range(0.0, CHUNK_LEN)
+		var cx: float = center_x(-wz)
+		var wx: float = cx + rng.randf_range(-34.0, 34.0)
+
+		# Strictly exclude underwater basins, sandy beach rims, and steep rocky cliffs!
+		var linfo: Vector2 = _lagoon_info_at(wx, wz)
+		if linfo.y > 0.15 and linfo.x < 1.35:
+			continue
+		var nrm: Vector3 = normal_at(wx, wz)
+		if nrm.y < 0.84:
+			continue
+
+		var wy: float = height_at(wx, wz)
+		var sc: float = rng.randf_range(0.85, 1.45)
+		var rot_y: float = rng.randf_range(0.0, TAU)
+		var basis := Basis(Vector3.UP, rot_y).scaled(Vector3(sc * 1.15, sc, sc * 1.15))
+		mm.set_instance_transform(count, Transform3D(basis, Vector3(wx, wy - 0.04, wz)))
+		count += 1
+	mm.visible_instance_count = count
+	for ch in _chunks:
+		if ch["grass"] == g_mmi:
+			ch["grass_count"] = count
+			break
+
+func _spawn_all_flat_lagoons() -> void:
+	for p in water_pools:
+		_spawn_flat_lagoon_mesh(
+			float(p["x"]), float(p["z"]),
+			float(p["rx"]), float(p["rz"]),
+			float(p["water_level"])
+		)
+
+func _spawn_flat_lagoon_mesh(cx: float, cz: float, rx: float, rz: float, wl: float) -> void:
+	# Completely FLAT horizontal water plane tucking naturally into carved sandy beach & rocky cliff walls!
+	var seg_x: int = 34
+	var seg_z: int = 38
 	var vx_count: int = seg_x + 1
 	var vz_count: int = seg_z + 1
+	var span_x: float = rx * 1.32
+	var span_z: float = rz * 1.32
 
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
 	var uvs := PackedVector2Array()
+	var colors := PackedColorArray()
 	var indices := PackedInt32Array()
-	verts.resize(vx_count * vz_count)
-	norms.resize(vx_count * vz_count)
-	uvs.resize(vx_count * vz_count)
+	var total: int = vx_count * vz_count
+	verts.resize(total)
+	norms.resize(total)
+	uvs.resize(total)
+	colors.resize(total)
 
 	for iz in range(vz_count):
 		var v: float = float(iz) / float(seg_z)
-		var wz: float = cz + (v * 2.0 - 1.0) * rz
+		var wz: float = cz + (v * 2.0 - 1.0) * span_z
 		for ix in range(vx_count):
 			var u: float = float(ix) / float(seg_x)
-			var wx: float = cx + (u * 2.0 - 1.0) * rx
-			var wy: float = height_at(wx, wz) + 0.26
+			var wx: float = cx + (u * 2.0 - 1.0) * span_x
+			var floor_y: float = height_at(wx, wz)
+			var depth_m: float = maxf(0.0, wl - floor_y)
 			var vi: int = iz * vx_count + ix
-			verts[vi] = Vector3(wx, wy, wz)
-			norms[vi] = normal_at(wx, wz)
+			verts[vi] = Vector3(wx, wl, wz)
+			norms[vi] = Vector3.UP
 			uvs[vi] = Vector2(u, v)
+			colors[vi] = Color(clampf(depth_m / 4.5, 0.0, 1.0), 0.0, 0.0, 1.0)
 
 	indices.resize(seg_x * seg_z * 6)
 	var ii: int = 0
@@ -337,7 +587,6 @@ func _spawn_conforming_water_mesh(cx: float, cz: float, rx: float, rz: float) ->
 			var b: int = a + 1
 			var c: int = a + vx_count
 			var d: int = c + 1
-			# Here wz increases (+Z) as iz increases, so (a, b, c) is CW from +Y
 			indices[ii] = a
 			indices[ii + 1] = b
 			indices[ii + 2] = c
@@ -351,6 +600,7 @@ func _spawn_conforming_water_mesh(cx: float, cz: float, rx: float, rz: float) ->
 	arrays[Mesh.ARRAY_VERTEX] = verts
 	arrays[Mesh.ARRAY_NORMAL] = norms
 	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_COLOR] = colors
 	arrays[Mesh.ARRAY_INDEX] = indices
 
 	var mesh := ArrayMesh.new()
@@ -362,15 +612,14 @@ func _spawn_conforming_water_mesh(cx: float, cz: float, rx: float, rz: float) ->
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_water_root.add_child(mi)
 
+func get_first_water_pool() -> Dictionary:
+	if water_pools.is_empty():
+		return {}
+	return water_pools[0]
+
 func is_in_water(x: float, y: float, z: float) -> bool:
-	for p in water_pools:
-		var dx: float = (x - float(p["x"])) / float(p["rx"])
-		var dz: float = (z - float(p["z"])) / float(p["rz"])
-		if dx * dx + dz * dz <= 0.88:
-			var gy: float = height_at(x, z)
-			if y <= gy + 0.85:
-				return true
-	return false
+	var wl: float = water_level_at(x, z)
+	return wl > -90000.0 and y <= wl + 0.85
 
 func is_near_water(x: float, z: float, margin: float = 6.5) -> bool:
 	for p in water_pools:
@@ -389,12 +638,25 @@ func _build_boost_rings(rng: RandomNumberGenerator) -> void:
 	torus.rings = 28
 	torus.ring_segments = 16
 
-	var d: float = 85.0
+	# Place one scenic boost ring hovering cleanly over the first lagoon (just like the mockup!)
+	if not water_pools.is_empty():
+		var p0: Dictionary = water_pools[0]
+		var r0_pos := Vector3(float(p0["x"]) + 3.5, float(p0["water_level"]) + 3.6, float(p0["z"]) - 4.0)
+		var mi0 := MeshInstance3D.new()
+		mi0.mesh = torus
+		mi0.material_override = _ring_mat
+		mi0.position = r0_pos
+		mi0.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+		mi0.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_rings_root.add_child(mi0)
+		boost_rings.append({"pos": r0_pos, "node": mi0, "used": false})
+
+	var d: float = 215.0
 	while d < course_length - 95.0:
-		var rx: float = center_x(d) + rng.randf_range(-11.0, 11.0)
+		var rx: float = center_x(d) + rng.randf_range(-10.0, 10.0)
 		var rz: float = -d
-		var gy: float = height_at(rx, rz)
-		var ry: float = gy + rng.randf_range(3.6, 5.4)
+		var gy: float = surface_height_at(rx, rz)
+		var ry: float = gy + rng.randf_range(3.6, 5.2)
 
 		var mi := MeshInstance3D.new()
 		mi.mesh = torus
@@ -416,11 +678,16 @@ func _brighten_quaternius_node(node: Node, is_rock: bool) -> void:
 				if base_mat is StandardMaterial3D:
 					var dup := base_mat.duplicate() as StandardMaterial3D
 					if is_rock:
-						dup.albedo_color = Color(0.86, 0.90, 0.93)
-						dup.roughness = 0.58
+						dup.albedo_color = Color(0.86, 0.90, 0.94)
+						dup.roughness = 0.56
 					else:
-						dup.albedo_color = dup.albedo_color.lightened(0.18)
-						dup.roughness = 0.65
+						var mname: String = dup.resource_name.to_lower()
+						if "leaf" in mname or "leaves" in mname or "pine" in mname or "foliage" in mname:
+							dup.albedo_color = Color(0.56, 0.98, 0.30)
+							dup.roughness = 0.56
+						else:
+							dup.albedo_color = dup.albedo_color.lightened(0.20)
+							dup.roughness = 0.65
 					mi.set_surface_override_material(s, dup)
 	for child in node.get_children():
 		_brighten_quaternius_node(child, is_rock)
@@ -429,173 +696,186 @@ func _build_props(rng: RandomNumberGenerator) -> void:
 	var d: float = 42.0
 	while d < course_length - 55.0:
 		var cx: float = center_x(d)
-		# Place 2-3 lush framing trees + occasional rideable center-edge boulders/trees
 		for side in [-1.0, 1.0]:
-			var offset: float = side * rng.randf_range(15.0, 38.0)
+			var offset: float = side * rng.randf_range(16.0, 36.0)
 			var px: float = cx + offset
-			var pz: float = -d + rng.randf_range(-12.0, 12.0)
-			if is_near_water(px, pz, 6.5):
+			var pz: float = -d + rng.randf_range(-10.0, 10.0)
+			if is_near_water(px, pz, 7.5):
+				continue
+			if normal_at(px, pz).y < 0.80:
 				continue
 			if not _tree_scenes.is_empty():
 				var ts: PackedScene = _tree_scenes[rng.randi() % _tree_scenes.size()]
 				var inst := ts.instantiate()
-				var sc: float = rng.randf_range(2.2, 3.4)
+				var sc: float = rng.randf_range(2.3, 3.5)
 				var gy: float = height_at(px, pz)
 				inst.position = Vector3(px, gy - 0.35, pz)
 				inst.rotation = Vector3(0.0, rng.randf_range(0.0, TAU), 0.0)
 				inst.scale = Vector3.ONE * sc
 				_brighten_quaternius_node(inst, false)
 				_props_root.add_child(inst)
-				rideables.append({
-					"x": px, "z": pz, "top_y": gy + sc * 2.45,
-					"radius": sc * 1.15, "launch_vy": 12.0, "launch_boost": 5.5, "kind": "tree"
+				# v0.4: Solid tree trunk collision -> bloop + water splash + lose 1 heart
+				tree_trunks.append({
+					"x": px, "z": pz,
+					"base_y": gy,
+					"top_y": gy + sc * 2.55,
+					"radius": maxf(1.15, sc * 0.44),
 				})
 
-		# Rideable smooth boulders near the gliding line
-		if rng.randf() < 0.58 and not _rock_scenes.is_empty():
-			var rx: float = cx + rng.randf_range(-16.0, 16.0)
-			var rz: float = -d + rng.randf_range(-8.0, 8.0)
-			if not is_near_water(rx, rz, 6.5):
+		# Occasional smooth launchable rock near path edges (still rideable!)
+		if not _rock_scenes.is_empty() and rng.randf() < 0.45:
+			var rside: float = -1.0 if rng.randf() < 0.5 else 1.0
+			var rx: float = cx + rside * rng.randf_range(9.5, 22.0)
+			var rz: float = -d - rng.randf_range(6.0, 18.0)
+			if not is_near_water(rx, rz, 6.0) and normal_at(rx, rz).y >= 0.82:
 				var rs: PackedScene = _rock_scenes[rng.randi() % _rock_scenes.size()]
 				var rinst := rs.instantiate()
-				var rsc: float = rng.randf_range(2.0, 3.2)
+				var rsc: float = rng.randf_range(1.7, 2.7)
 				var rgy: float = height_at(rx, rz)
-				rinst.position = Vector3(rx, rgy - 0.4, rz)
+				rinst.position = Vector3(rx, rgy - 0.25, rz)
 				rinst.rotation = Vector3(0.0, rng.randf_range(0.0, TAU), 0.0)
 				rinst.scale = Vector3.ONE * rsc
 				_brighten_quaternius_node(rinst, true)
 				_props_root.add_child(rinst)
 				rideables.append({
-					"x": rx, "z": rz, "top_y": rgy + rsc * 0.95,
-					"radius": rsc * 1.25, "launch_vy": 11.2, "launch_boost": 6.5, "kind": "rock"
+					"x": rx, "z": rz,
+					"top_y": rgy + rsc * 0.95,
+					"radius": rsc * 1.15,
+					"launch_vy": 11.5,
+					"launch_boost": 5.0,
+					"kind": "rock",
 				})
+		d += rng.randf_range(26.0, 42.0)
 
-		d += rng.randf_range(22.0, 34.0)
-
-func get_rideable_surface(x: float, y: float, z: float) -> Dictionary:
-	for r in rideables:
-		var dz: float = z - float(r["z"])
-		if absf(dz) > float(r["radius"]) + 1.5:
+func check_tree_trunk_hit(pos: Vector3) -> Dictionary:
+	for tr in tree_trunks:
+		var dz: float = pos.z - float(tr["z"])
+		if absf(dz) > 4.0:
 			continue
-		var dx: float = x - float(r["x"])
-		var rad: float = float(r["radius"])
-		if dx * dx + dz * dz <= rad * rad:
-			var ty: float = float(r["top_y"])
-			if absf(y - ty) < 1.35:
-				return r
-	return {}
+		var dx: float = pos.x - float(tr["x"])
+		var rad: float = float(tr["radius"]) + 0.95
+		if dx * dx + dz * dz < rad * rad:
+			if pos.y >= float(tr["base_y"]) - 0.5 and pos.y <= float(tr["top_y"]):
+				return {"hit": true, "x": float(tr["x"]), "z": float(tr["z"]), "radius": rad}
+	return {"hit": false}
 
-func _spawn_coin(pos: Vector3) -> void:
-	var mi := MeshInstance3D.new()
-	mi.mesh = _coin_mesh
-	mi.material_override = _coin_mat
-	mi.position = pos
-	mi.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_coins_root.add_child(mi)
-	coins.append({"pos": pos, "node": mi, "collected": false})
 
 func _build_coin_formations(rng: RandomNumberGenerator) -> void:
-	# 1) Ring-through coin trails for every boost ring
-	for ring in boost_rings:
-		var rp: Vector3 = ring["pos"]
-		for i in range(-4, 5):
-			var cz: float = rp.z - float(i) * 4.2
-			var cy: float = maxf(height_at(rp.x, cz) + 1.35, rp.y - absf(float(i)) * 0.25)
-			_spawn_coin(Vector3(rp.x, cy, cz))
+	# v0.4: Iridescent glossy soap-bubble pickups with strict lateral & Z formation spacing
+	# so two lines of bubbles NEVER spawn right next to each other or overlap.
+	var bubble_mesh := SphereMesh.new()
+	bubble_mesh.radius = 0.62
+	bubble_mesh.height = 1.24
+	bubble_mesh.radial_segments = 18
+	bubble_mesh.rings = 10
 
-	# 2) Mix 4 additional varied longer shapes: sweeping line, S-curve, double rows, vertical crest arc
-	var d: float = 50.0
-	var shape_idx: int = 0
-	while d < course_length - 75.0:
-		var kind: int = shape_idx % 4
-		shape_idx += 1
-		var cx: float = center_x(d) + rng.randf_range(-8.0, 8.0)
+	var occupied: Array = [] # Array of {"z_min": float, "z_max": float, "x": float}
 
-		if kind == 0:
-			# Long sweeping line (12 coins)
-			var drift: float = rng.randf_range(-1.1, 1.1)
-			for i in range(12):
-				var dd: float = d + float(i) * 4.5
-				var x: float = cx + float(i) * drift
-				_spawn_coin(Vector3(x, height_at(x, -dd) + 1.3, -dd))
-		elif kind == 1:
-			# Smooth S-curve (12 coins)
-			for i in range(12):
-				var dd: float = d + float(i) * 4.4
-				var x: float = cx + sin(float(i) * 0.58) * 6.5
-				_spawn_coin(Vector3(x, height_at(x, -dd) + 1.3, -dd))
-		elif kind == 2:
-			# Double parallel rows (2 x 7 coins)
-			for i in range(7):
-				var dd: float = d + float(i) * 4.8
-				for side in [-2.6, 2.6]:
-					var x: float = cx + side
-					_spawn_coin(Vector3(x, height_at(x, -dd) + 1.3, -dd))
-		else:
-			# Vertical crest arc (9 coins soaring cleanly above terrain)
-			for i in range(9):
-				var dd: float = d + float(i) * 4.5
-				var t: float = float(i) / 8.0
-				var arc_h: float = sin(t * PI) * 4.6 + 1.3
-				_spawn_coin(Vector3(cx, height_at(cx, -dd) + arc_h, -dd))
+	var d: float = 28.0
+	while d < course_length - 65.0:
+		var cx: float = center_x(d)
+		var count: int = rng.randi_range(5, 7)
+		var step_z: float = 4.6
+		var span_z: float = float(count - 1) * step_z
+		var z_start: float = -d
+		var z_end: float = -d - span_z
 
-		d += rng.randf_range(78.0, 108.0)
+		# Pick a lane that is well-separated laterally AND in Z from any existing formation
+		var lane_x: float = cx + rng.randf_range(-11.0, 11.0)
+		var valid: bool = true
+		for occ in occupied:
+			var overlap_z: bool = (z_end - 18.0) <= float(occ["z_max"]) and (z_start + 18.0) >= float(occ["z_min"])
+			if overlap_z:
+				if absf(lane_x - float(occ["x"])) < 14.0:
+					valid = false
+					break
+		if not valid:
+			d += rng.randf_range(26.0, 36.0)
+			continue
+
+		occupied.append({"z_min": z_end, "z_max": z_start, "x": lane_x})
+
+		# Choose between gentle ground-hugging line or airborne hill-crest arc
+		var is_arc: bool = rng.randf() < 0.42
+		var drift: float = rng.randf_range(-0.45, 0.45)
+
+		for i in range(count):
+			var frac: float = float(i) / float(max(1, count - 1))
+			var cz: float = z_start - float(i) * step_z
+			var bx: float = center_x(-cz) + (lane_x - cx) + sin(frac * PI) * drift * 3.5
+			var gy: float = height_at(bx, cz)
+			var wy: float = water_level_at(bx, cz)
+			var base_h: float = maxf(gy, wy)
+			var arc_lift: float = sin(frac * PI) * 4.4 if is_arc else 0.0
+			var by: float = base_h + 1.55 + arc_lift
+
+			var mi := MeshInstance3D.new()
+			mi.mesh = bubble_mesh
+			mi.material_override = _pickup_mat
+			mi.position = Vector3(bx, by, cz)
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_coins_root.add_child(mi)
+			coins.append({"node": mi, "base_y": by, "collected": false})
+
+		# Generous Z gap between formations so no two bubble lines ever crowd each other
+		d += span_z + rng.randf_range(34.0, 52.0)
 
 func _build_finish_gate() -> void:
-	var fz: float = finish_z
+	var fz: float = -course_length
 	var fx: float = center_x(course_length)
-	var gy: float = height_at(fx, fz)
+	var fy: float = height_at(fx, fz)
 
-	# Finish poles extend 45m deeper underground so concave hills NEVER expose pole bottoms!
-	var pole_mesh := CylinderMesh.new()
-	pole_mesh.top_radius = 0.75
-	pole_mesh.bottom_radius = 0.95
-	pole_mesh.height = 68.0 # 45m underground + 23m above ground
+	var arch_mat := StandardMaterial3D.new()
+	arch_mat.albedo_color = Color(0.95, 0.99, 1.0)
+	arch_mat.metallic = 0.25
+	arch_mat.roughness = 0.16
+	arch_mat.emission_enabled = true
+	arch_mat.emission = Color(0.25, 0.92, 1.0)
+	arch_mat.emission_energy_multiplier = 0.65
 
-	for side in [-14.0, 14.0]:
-		var pole := MeshInstance3D.new()
-		pole.mesh = pole_mesh
-		pole.material_override = _pole_mat
-		var px: float = fx + side
-		var pgy: float = height_at(px, fz)
-		# Center of 68m cylinder placed at pgy - 11.0 => spans [pgy - 45.0, pgy + 23.0]
-		pole.position = Vector3(px, pgy - 11.0, fz)
-		_finish_root.add_child(pole)
-
-	# Glossy sky-aqua finish arch banner
-	var bar_mesh := BoxMesh.new()
-	bar_mesh.size = Vector3(30.0, 3.2, 1.8)
-	var bar := MeshInstance3D.new()
-	bar.mesh = bar_mesh
-	bar.material_override = _ring_mat
-	bar.position = Vector3(fx, gy + 19.0, fz)
-	_finish_root.add_child(bar)
+	var torus := TorusMesh.new()
+	torus.inner_radius = 9.2
+	torus.outer_radius = 10.6
+	torus.rings = 32
+	torus.ring_segments = 16
+	var arch := MeshInstance3D.new()
+	arch.mesh = torus
+	arch.material_override = arch_mat
+	arch.position = Vector3(fx, fy + 2.0, fz)
+	arch.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+	arch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_props_root.add_child(arch)
 
 func animate_items(dt: float, player_pos: Vector3, magnet_radius: float) -> Dictionary:
 	var coins_gained: int = 0
 	var ring_hit: bool = false
+	var t_now: float = float(Time.get_ticks_msec()) * 0.003
 
-	# Rotate nearby coins & apply magnet pull
 	for c in coins:
 		if bool(c["collected"]):
 			continue
 		var node := c["node"] as MeshInstance3D
+		# Camera clearance: hide pickup bubbles that drift within ~9 m of the camera
+		# (e.g. an arc bubble the player just flew past, sitting beside the lens) so a
+		# giant bubble rim never photobombs the screen edge. They reappear once clear.
+		var cam := get_viewport().get_camera_3d()
+		if cam != null:
+			var d_cam: float = node.global_position.distance_to(cam.global_position)
+			node.visible = d_cam > 9.0 or node.global_position.z < cam.global_position.z - 9.0
 		var cp: Vector3 = node.position
 		var dz: float = absf(cp.z - player_pos.z)
-		if dz > 90.0:
+		if dz > 95.0:
 			continue
-		node.rotate_y(dt * 3.2)
-		var to_p: Vector3 = (player_pos + Vector3(0.0, 0.9, 0.0)) - cp
+		node.position.y = float(c["base_y"]) + sin(t_now + cp.z * 0.25) * 0.20
+		var to_p: Vector3 = (player_pos + Vector3(0.0, 0.9, 0.0)) - node.position
 		var dist: float = to_p.length()
 		if dist < 2.25:
 			c["collected"] = true
 			node.visible = false
 			coins_gained += 1
 		elif dist < magnet_radius:
-			node.position = cp.lerp(player_pos + Vector3(0.0, 0.9, 0.0), minf(1.0, dt * 11.0))
+			node.position = node.position.lerp(player_pos + Vector3(0.0, 0.9, 0.0), minf(1.0, dt * 11.0))
 
-	# Check boost rings
 	for r in boost_rings:
 		if bool(r["used"]):
 			continue

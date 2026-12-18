@@ -25,13 +25,16 @@ var _hud_root: Control
 var _title_overlay: Control
 var _perk_overlay: Control
 var _pause_overlay: Control
+var _gameover_overlay: Control
 
 var _stage_lbl: Label
+var _hearts_lbl: Label
 var _speed_lbl: Label
 var _coins_lbl: Label
 var _progress_bar: ProgressBar
 var _toast_lbl: Label
 var _toast_timer: float = 0.0
+var _gameover_sub: Label
 
 var _steer_track: Panel
 var _steer_thumb: Panel
@@ -56,10 +59,10 @@ func _ready() -> void:
 	_build_ui()
 	show_title()
 
-func _make_glass_style(bg: Color, border: Color, radius: int = 28, border_w: int = 2) -> StyleBoxFlat:
+func _make_wispy_style(bg_alpha: float, border_alpha: float, radius: int = 44, border_w: int = 1) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = bg
-	sb.border_color = border
+	sb.bg_color = Color(0.96, 0.98, 1.0, bg_alpha)
+	sb.border_color = Color(1.0, 1.0, 1.0, border_alpha)
 	sb.border_width_left = border_w
 	sb.border_width_right = border_w
 	sb.border_width_top = border_w
@@ -68,15 +71,12 @@ func _make_glass_style(bg: Color, border: Color, radius: int = 28, border_w: int
 	sb.corner_radius_top_right = radius
 	sb.corner_radius_bottom_left = radius
 	sb.corner_radius_bottom_right = radius
-	sb.shadow_color = Color(0.05, 0.25, 0.42, 0.16)
-	sb.shadow_size = 10
-	sb.shadow_offset = Vector2(0, 4)
 	return sb
 
-func _style_label(lbl: Label, size: int, color: Color = Color(1, 1, 1, 0.96), mono: bool = false) -> void:
+func _style_label(lbl: Label, size: int, color: Color = Color(1, 1, 1, 0.94), mono: bool = false) -> void:
 	lbl.add_theme_font_size_override("font_size", size)
 	lbl.add_theme_color_override("font_color", color)
-	lbl.add_theme_color_override("font_shadow_color", Color(0.04, 0.20, 0.34, 0.45))
+	lbl.add_theme_color_override("font_shadow_color", Color(0.02, 0.14, 0.28, 0.45))
 	lbl.add_theme_constant_override("shadow_offset_x", 0)
 	lbl.add_theme_constant_override("shadow_offset_y", 2)
 	if mono and _font_mono:
@@ -85,165 +85,154 @@ func _style_label(lbl: Label, size: int, color: Color = Color(1, 1, 1, 0.96), mo
 		lbl.add_theme_font_override("font", _font_bold)
 
 func _build_ui() -> void:
-	# Active Gameplay HUD container
 	_hud_root = Control.new()
 	_hud_root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_hud_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_hud_root)
 
-	# --- TOP BAR (Wispy translucent white/silver pills) ---
-	var top_bar := HBoxContainer.new()
-	top_bar.anchor_left = 0.0
-	top_bar.anchor_right = 1.0
-	top_bar.offset_left = 36
-	top_bar.offset_right = -36
-	top_bar.offset_top = 56
-	top_bar.offset_bottom = 148
-	top_bar.add_theme_constant_override("separation", 16)
-	top_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_hud_root.add_child(top_bar)
+	# --- TOP WISPY HAIRLINE HUD WITH 3 TRANSLUCENT HEARTS ---
+	var top_wrap := VBoxContainer.new()
+	top_wrap.anchor_left = 0.0
+	top_wrap.anchor_right = 1.0
+	top_wrap.offset_left = 44
+	top_wrap.offset_right = -44
+	top_wrap.offset_top = 48
+	top_wrap.offset_bottom = 140
+	top_wrap.add_theme_constant_override("separation", 8)
+	top_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud_root.add_child(top_wrap)
 
-	# Stage + Progress pill
-	var stage_pill := PanelContainer.new()
-	stage_pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	stage_pill.add_theme_stylebox_override("panel", _make_glass_style(Color(0.96, 0.98, 1.0, 0.28), Color(1, 1, 1, 0.58), 26, 2))
-	top_bar.add_child(stage_pill)
+	var top_row := HBoxContainer.new()
+	top_row.add_theme_constant_override("separation", 18)
+	top_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_wrap.add_child(top_row)
 
-	var st_vb := VBoxContainer.new()
-	st_vb.add_theme_constant_override("separation", 6)
-	var st_margin := MarginContainer.new()
-	st_margin.add_theme_constant_override("margin_left", 20)
-	st_margin.add_theme_constant_override("margin_right", 20)
-	st_margin.add_theme_constant_override("margin_top", 10)
-	st_margin.add_theme_constant_override("margin_bottom", 10)
-	st_margin.add_child(st_vb)
-	stage_pill.add_child(st_margin)
-
-	var st_row := HBoxContainer.new()
-	st_vb.add_child(st_row)
 	_stage_lbl = Label.new()
-	_stage_lbl.text = "STAGE 1"
-	_style_label(_stage_lbl, 30)
-	_stage_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	st_row.add_child(_stage_lbl)
+	_stage_lbl.text = "STAGE 01"
+	_style_label(_stage_lbl, 28, Color(1.0, 1.0, 1.0, 0.94))
+	top_row.add_child(_stage_lbl)
+
+	# Wispy translucent 3-heart indicator (Avatar frosted white aesthetic)
+	_hearts_lbl = Label.new()
+	_hearts_lbl.text = "♥ ♥ ♥"
+	_hearts_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_style_label(_hearts_lbl, 30, Color(1.0, 1.0, 1.0, 0.92))
+	top_row.add_child(_hearts_lbl)
 
 	_coins_lbl = Label.new()
-	_coins_lbl.text = "0"
-	_style_label(_coins_lbl, 28, Color(1.0, 0.96, 0.72), true)
-	st_row.add_child(_coins_lbl)
+	_coins_lbl.text = "○ 0"
+	_style_label(_coins_lbl, 26, Color(0.95, 0.99, 1.0, 0.92), true)
+	top_row.add_child(_coins_lbl)
+
+	_speed_lbl = Label.new()
+	_speed_lbl.text = "120 KM/H"
+	_style_label(_speed_lbl, 26, Color(1.0, 1.0, 1.0, 0.96), true)
+	top_row.add_child(_speed_lbl)
+
+	var pause_btn := Button.new()
+	pause_btn.text = "II"
+	pause_btn.custom_minimum_size = Vector2(64, 54)
+	pause_btn.add_theme_stylebox_override("normal", _make_wispy_style(0.10, 0.48, 27, 1))
+	pause_btn.add_theme_stylebox_override("pressed", _make_wispy_style(0.24, 0.80, 27, 1))
+	pause_btn.add_theme_font_size_override("font_size", 22)
+	if _font_bold:
+		pause_btn.add_theme_font_override("font", _font_bold)
+	pause_btn.pressed.connect(func() -> void: pause_pressed.emit())
+	top_row.add_child(pause_btn)
 
 	_progress_bar = ProgressBar.new()
 	_progress_bar.min_value = 0.0
 	_progress_bar.max_value = 100.0
 	_progress_bar.value = 0.0
 	_progress_bar.show_percentage = false
-	_progress_bar.custom_minimum_size = Vector2(0, 12)
-	var pb_bg := _make_glass_style(Color(1, 1, 1, 0.22), Color(1, 1, 1, 0.35), 6, 1)
-	var pb_fill := _make_glass_style(Color(0.45, 0.96, 1.0, 0.92), Color(1, 1, 1, 0.8), 6, 1)
-	_progress_bar.add_theme_stylebox_override("background", pb_bg)
+	_progress_bar.custom_minimum_size = Vector2(0, 5)
+	_progress_bar.add_theme_stylebox_override("background", _make_wispy_style(0.18, 0.30, 3, 0))
+	var pb_fill := StyleBoxFlat.new()
+	pb_fill.bg_color = Color(0.88, 0.99, 1.0, 0.92)
+	pb_fill.corner_radius_top_left = 3
+	pb_fill.corner_radius_top_right = 3
+	pb_fill.corner_radius_bottom_left = 3
+	pb_fill.corner_radius_bottom_right = 3
 	_progress_bar.add_theme_stylebox_override("fill", pb_fill)
-	st_vb.add_child(_progress_bar)
+	top_wrap.add_child(_progress_bar)
 
-	# Speed pill
-	var spd_pill := PanelContainer.new()
-	spd_pill.custom_minimum_size = Vector2(180, 0)
-	spd_pill.add_theme_stylebox_override("panel", _make_glass_style(Color(0.96, 0.98, 1.0, 0.28), Color(1, 1, 1, 0.58), 26, 2))
-	top_bar.add_child(spd_pill)
-
-	_speed_lbl = Label.new()
-	_speed_lbl.text = "50 KM/H"
-	_speed_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_speed_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_style_label(_speed_lbl, 28, Color(1, 1, 1, 0.98), true)
-	spd_pill.add_child(_speed_lbl)
-
-	# Pause button
-	var pause_btn := Button.new()
-	pause_btn.text = "II"
-	pause_btn.custom_minimum_size = Vector2(86, 86)
-	pause_btn.add_theme_stylebox_override("normal", _make_glass_style(Color(0.96, 0.98, 1.0, 0.30), Color(1, 1, 1, 0.62), 26, 2))
-	pause_btn.add_theme_stylebox_override("pressed", _make_glass_style(Color(0.85, 0.96, 1.0, 0.50), Color(1, 1, 1, 0.85), 26, 2))
-	pause_btn.add_theme_font_size_override("font_size", 30)
-	if _font_bold:
-		pause_btn.add_theme_font_override("font", _font_bold)
-	pause_btn.pressed.connect(func() -> void: pause_pressed.emit())
-	top_bar.add_child(pause_btn)
-
-	# Floating Toast label (PERFECT! / HYDRO SKIM! / BOOST RING!)
 	_toast_lbl = Label.new()
 	_toast_lbl.anchor_left = 0.1
 	_toast_lbl.anchor_right = 0.9
-	_toast_lbl.anchor_top = 0.16
-	_toast_lbl.anchor_bottom = 0.22
+	_toast_lbl.anchor_top = 0.14
+	_toast_lbl.anchor_bottom = 0.20
 	_toast_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_toast_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_toast_lbl.text = ""
 	_toast_lbl.modulate.a = 0.0
-	_style_label(_toast_lbl, 52, Color(0.92, 0.99, 1.0))
+	_style_label(_toast_lbl, 46, Color(0.96, 1.0, 1.0, 0.95))
 	_hud_root.add_child(_toast_lbl)
 
-	# --- BOTTOM-LEFT: Horizontal Sliding Steering Lever (wispy translucent white/gray) ---
+	# --- BOTTOM-LEFT: Wispy Horizontal Steering Lever ---
 	_steer_track = Panel.new()
 	_steer_track.anchor_left = 0.0
 	_steer_track.anchor_right = 0.0
 	_steer_track.anchor_top = 1.0
 	_steer_track.anchor_bottom = 1.0
-	_steer_track.offset_left = 44
-	_steer_track.offset_right = 470
-	_steer_track.offset_top = -220
-	_steer_track.offset_bottom = -96
+	_steer_track.offset_left = 48
+	_steer_track.offset_right = 468
+	_steer_track.offset_top = -188
+	_steer_track.offset_bottom = -94
 	_steer_track.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_steer_track.add_theme_stylebox_override("panel", _make_glass_style(Color(0.95, 0.97, 0.99, 0.24), Color(1, 1, 1, 0.56), 62, 2))
+	_steer_track.add_theme_stylebox_override("panel", _make_wispy_style(0.09, 0.45, 47, 1))
 	_hud_root.add_child(_steer_track)
 
-	var steer_hint := Label.new()
-	steer_hint.text = "◀   STEER   ▶"
-	steer_hint.set_anchors_preset(Control.PRESET_FULL_RECT)
-	steer_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	steer_hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_style_label(steer_hint, 24, Color(1, 1, 1, 0.55))
-	_steer_track.add_child(steer_hint)
+	var center_line := ColorRect.new()
+	center_line.color = Color(1.0, 1.0, 1.0, 0.34)
+	center_line.anchor_left = 0.12
+	center_line.anchor_right = 0.88
+	center_line.anchor_top = 0.5
+	center_line.anchor_bottom = 0.5
+	center_line.offset_top = -1
+	center_line.offset_bottom = 1
+	center_line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_steer_track.add_child(center_line)
 
 	_steer_thumb = Panel.new()
-	_steer_thumb.size = Vector2(104, 104)
-	_steer_thumb.position = Vector2((426.0 - 104.0) * 0.5, 10.0)
+	_steer_thumb.size = Vector2(76, 76)
+	_steer_thumb.position = Vector2((420.0 - 76.0) * 0.5, 9.0)
 	_steer_thumb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_steer_thumb.add_theme_stylebox_override("panel", _make_glass_style(Color(1, 1, 1, 0.72), Color(1, 1, 1, 0.96), 52, 3))
+	_steer_thumb.add_theme_stylebox_override("panel", _make_wispy_style(0.32, 0.86, 38, 2))
 	_steer_track.add_child(_steer_thumb)
 
-	# --- BOTTOM-RIGHT: Fast DROP button (always visible) + Unlockable JUMP & DASH ---
-	_drop_btn = _make_action_pill("DROP", Vector2(214, 140), Color(0.92, 0.98, 1.0, 0.34), Color(1, 1, 1, 0.72))
+	# --- BOTTOM-RIGHT: Wispy Frosted Hairline DROP button + Unlockable JUMP & DASH ---
+	_drop_btn = _make_action_ring("DROP", Vector2(168, 168), 84)
 	_drop_btn.anchor_left = 1.0
 	_drop_btn.anchor_right = 1.0
 	_drop_btn.anchor_top = 1.0
 	_drop_btn.anchor_bottom = 1.0
-	_drop_btn.offset_left = -258
-	_drop_btn.offset_right = -44
-	_drop_btn.offset_top = -236
-	_drop_btn.offset_bottom = -96
+	_drop_btn.offset_left = -222
+	_drop_btn.offset_right = -54
+	_drop_btn.offset_top = -246
+	_drop_btn.offset_bottom = -78
 	_hud_root.add_child(_drop_btn)
 
-	_jump_btn = _make_action_pill("JUMP", Vector2(170, 106), Color(0.90, 0.99, 0.96, 0.30), Color(1, 1, 1, 0.65))
+	_jump_btn = _make_action_ring("JUMP", Vector2(124, 124), 62)
 	_jump_btn.anchor_left = 1.0
 	_jump_btn.anchor_right = 1.0
 	_jump_btn.anchor_top = 1.0
 	_jump_btn.anchor_bottom = 1.0
-	_jump_btn.offset_left = -234
-	_jump_btn.offset_right = -64
-	_jump_btn.offset_top = -362
-	_jump_btn.offset_bottom = -256
+	_jump_btn.offset_left = -200
+	_jump_btn.offset_right = -76
+	_jump_btn.offset_top = -396
+	_jump_btn.offset_bottom = -272
 	_jump_btn.visible = false
 	_hud_root.add_child(_jump_btn)
 
-	_dash_btn = _make_action_pill("DASH", Vector2(170, 106), Color(0.84, 0.96, 1.0, 0.32), Color(0.75, 0.98, 1.0, 0.78))
+	_dash_btn = _make_action_ring("DASH", Vector2(124, 124), 62)
 	_dash_btn.anchor_left = 1.0
 	_dash_btn.anchor_right = 1.0
 	_dash_btn.anchor_top = 1.0
 	_dash_btn.anchor_bottom = 1.0
-	_dash_btn.offset_left = -428
-	_dash_btn.offset_right = -258
-	_dash_btn.offset_top = -362
-	_dash_btn.offset_bottom = -256
+	_dash_btn.offset_left = -356
+	_dash_btn.offset_right = -232
+	_dash_btn.offset_top = -340
+	_dash_btn.offset_bottom = -216
 	_dash_btn.visible = false
 	_hud_root.add_child(_dash_btn)
 
@@ -252,29 +241,30 @@ func _build_ui() -> void:
 	_dash_cd_bar.max_value = 1.0
 	_dash_cd_bar.value = 1.0
 	_dash_cd_bar.show_percentage = false
-	_dash_cd_bar.anchor_left = 0.12
-	_dash_cd_bar.anchor_right = 0.88
-	_dash_cd_bar.anchor_top = 0.80
-	_dash_cd_bar.anchor_bottom = 0.90
-	_dash_cd_bar.add_theme_stylebox_override("background", _make_glass_style(Color(1, 1, 1, 0.18), Color(1, 1, 1, 0.28), 4, 1))
-	_dash_cd_bar.add_theme_stylebox_override("fill", _make_glass_style(Color(0.55, 0.98, 1.0, 0.95), Color(1, 1, 1, 0.9), 4, 1))
+	_dash_cd_bar.anchor_left = 0.18
+	_dash_cd_bar.anchor_right = 0.82
+	_dash_cd_bar.anchor_top = 0.78
+	_dash_cd_bar.anchor_bottom = 0.84
+	_dash_cd_bar.add_theme_stylebox_override("background", _make_wispy_style(0.16, 0.25, 3, 0))
+	_dash_cd_bar.add_theme_stylebox_override("fill", _make_wispy_style(0.85, 0.9, 3, 0))
 	_dash_btn.add_child(_dash_cd_bar)
 
 	_build_title_overlay()
 	_build_perk_overlay()
 	_build_pause_overlay()
+	_build_gameover_overlay()
 
-func _make_action_pill(label_text: String, sz: Vector2, bg: Color, border: Color) -> Panel:
+func _make_action_ring(label_text: String, sz: Vector2, rad: int) -> Panel:
 	var p := Panel.new()
 	p.custom_minimum_size = sz
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	p.add_theme_stylebox_override("panel", _make_glass_style(bg, border, 38, 2))
+	p.add_theme_stylebox_override("panel", _make_wispy_style(0.11, 0.62, rad, 2))
 	var lbl := Label.new()
 	lbl.text = label_text
 	lbl.set_anchors_preset(Control.PRESET_FULL_RECT)
 	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_style_label(lbl, 34, Color(1, 1, 1, 0.95))
+	_style_label(lbl, 30, Color(1, 1, 1, 0.92))
 	p.add_child(lbl)
 	return p
 
@@ -286,53 +276,41 @@ func _build_title_overlay() -> void:
 	var card := PanelContainer.new()
 	card.anchor_left = 0.10
 	card.anchor_right = 0.90
-	card.anchor_top = 0.24
-	card.anchor_bottom = 0.72
-	card.add_theme_stylebox_override("panel", _make_glass_style(Color(0.96, 0.99, 1.0, 0.30), Color(1, 1, 1, 0.72), 42, 3))
+	card.anchor_top = 0.25
+	card.anchor_bottom = 0.70
+	card.add_theme_stylebox_override("panel", _make_wispy_style(0.14, 0.58, 36, 2))
 	_title_overlay.add_child(card)
 
 	var margin := MarginContainer.new()
 	margin.add_theme_constant_override("margin_left", 42)
 	margin.add_theme_constant_override("margin_right", 42)
-	margin.add_theme_constant_override("margin_top", 56)
-	margin.add_theme_constant_override("margin_bottom", 56)
+	margin.add_theme_constant_override("margin_top", 50)
+	margin.add_theme_constant_override("margin_bottom", 50)
 	card.add_child(margin)
 
 	var vb := VBoxContainer.new()
 	vb.alignment = BoxContainer.ALIGNMENT_CENTER
-	vb.add_theme_constant_override("separation", 24)
+	vb.add_theme_constant_override("separation", 22)
 	margin.add_child(vb)
 
 	var title := Label.new()
 	title.text = "FALLDASH"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_style_label(title, 104, Color(1, 1, 1, 0.98))
+	_style_label(title, 102, Color(1, 1, 1, 0.98))
 	vb.add_child(title)
 
 	var sub := Label.new()
-	sub.text = "FRUTIGER AERO · GODOT 4 NATIVE"
+	sub.text = "FRUTIGER AERO · GODOT 4"
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_style_label(sub, 28, Color(0.90, 0.98, 1.0, 0.92), true)
+	_style_label(sub, 26, Color(0.92, 0.98, 1.0, 0.90), true)
 	vb.add_child(sub)
-
-	var hint := Label.new()
-	hint.text = "Slide left to carve · Hold DROP to dive onto downslopes\nSkim water pools · Unlock Jump & Dash via Stage Perks"
-	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_style_label(hint, 26, Color(0.96, 0.99, 1.0, 0.88))
-	vb.add_child(hint)
-
-	var spacer := Control.new()
-	spacer.custom_minimum_size = Vector2(0, 20)
-	vb.add_child(spacer)
 
 	var play_btn := Button.new()
 	play_btn.text = "PLAY"
-	play_btn.custom_minimum_size = Vector2(0, 118)
-	play_btn.add_theme_stylebox_override("normal", _make_glass_style(Color(0.22, 0.86, 0.98, 0.82), Color(1, 1, 1, 0.95), 36, 3))
-	play_btn.add_theme_stylebox_override("hover", _make_glass_style(Color(0.32, 0.92, 1.0, 0.90), Color(1, 1, 1, 1.0), 36, 3))
-	play_btn.add_theme_stylebox_override("pressed", _make_glass_style(Color(0.14, 0.74, 0.92, 0.92), Color(1, 1, 1, 0.95), 36, 3))
-	play_btn.add_theme_font_size_override("font_size", 46)
+	play_btn.custom_minimum_size = Vector2(0, 110)
+	play_btn.add_theme_stylebox_override("normal", _make_wispy_style(0.24, 0.85, 55, 2))
+	play_btn.add_theme_stylebox_override("pressed", _make_wispy_style(0.42, 1.0, 55, 2))
+	play_btn.add_theme_font_size_override("font_size", 42)
 	if _font_bold:
 		play_btn.add_theme_font_override("font", _font_bold)
 	play_btn.pressed.connect(func() -> void: play_pressed.emit())
@@ -346,15 +324,15 @@ func _build_perk_overlay() -> void:
 
 	var dim := ColorRect.new()
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	dim.color = Color(0.05, 0.24, 0.38, 0.42)
+	dim.color = Color(0.04, 0.22, 0.40, 0.36)
 	_perk_overlay.add_child(dim)
 
 	var card := PanelContainer.new()
-	card.anchor_left = 0.07
-	card.anchor_right = 0.93
-	card.anchor_top = 0.15
-	card.anchor_bottom = 0.86
-	card.add_theme_stylebox_override("panel", _make_glass_style(Color(0.95, 0.99, 1.0, 0.34), Color(1, 1, 1, 0.78), 38, 3))
+	card.anchor_left = 0.08
+	card.anchor_right = 0.92
+	card.anchor_top = 0.16
+	card.anchor_bottom = 0.85
+	card.add_theme_stylebox_override("panel", _make_wispy_style(0.16, 0.62, 34, 2))
 	_perk_overlay.add_child(card)
 
 	var margin := MarginContainer.new()
@@ -365,24 +343,24 @@ func _build_perk_overlay() -> void:
 	card.add_child(margin)
 
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 20)
+	vb.add_theme_constant_override("separation", 18)
 	margin.add_child(vb)
 
 	var hdr := Label.new()
-	hdr.text = "STAGE CLEAR!"
+	hdr.text = "STAGE CLEAR"
 	hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_style_label(hdr, 64, Color(1, 1, 1, 0.98))
+	_style_label(hdr, 60, Color(1, 1, 1, 0.98))
 	vb.add_child(hdr)
 
 	_perk_sub_lbl = Label.new()
-	_perk_sub_lbl.text = "Choose 1 Perk for the Next Stage"
+	_perk_sub_lbl.text = "Choose 1 Perk"
 	_perk_sub_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_style_label(_perk_sub_lbl, 28, Color(0.90, 0.98, 1.0, 0.92))
+	_style_label(_perk_sub_lbl, 26, Color(0.92, 0.98, 1.0, 0.92))
 	vb.add_child(_perk_sub_lbl)
 
 	_perk_cards_box = VBoxContainer.new()
 	_perk_cards_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_perk_cards_box.add_theme_constant_override("separation", 18)
+	_perk_cards_box.add_theme_constant_override("separation", 16)
 	vb.add_child(_perk_cards_box)
 
 func _build_pause_overlay() -> void:
@@ -393,54 +371,107 @@ func _build_pause_overlay() -> void:
 
 	var dim := ColorRect.new()
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	dim.color = Color(0.05, 0.22, 0.36, 0.45)
+	dim.color = Color(0.04, 0.20, 0.36, 0.40)
 	_pause_overlay.add_child(dim)
 
 	var card := PanelContainer.new()
 	card.anchor_left = 0.14
 	card.anchor_right = 0.86
-	card.anchor_top = 0.32
-	card.anchor_bottom = 0.66
-	card.add_theme_stylebox_override("panel", _make_glass_style(Color(0.96, 0.99, 1.0, 0.36), Color(1, 1, 1, 0.78), 38, 3))
+	card.anchor_top = 0.33
+	card.anchor_bottom = 0.65
+	card.add_theme_stylebox_override("panel", _make_wispy_style(0.16, 0.62, 34, 2))
 	_pause_overlay.add_child(card)
 
 	var margin := MarginContainer.new()
 	margin.add_theme_constant_override("margin_left", 36)
 	margin.add_theme_constant_override("margin_right", 36)
-	margin.add_theme_constant_override("margin_top", 40)
-	margin.add_theme_constant_override("margin_bottom", 40)
+	margin.add_theme_constant_override("margin_top", 36)
+	margin.add_theme_constant_override("margin_bottom", 36)
 	card.add_child(margin)
 
 	var vb := VBoxContainer.new()
 	vb.alignment = BoxContainer.ALIGNMENT_CENTER
-	vb.add_theme_constant_override("separation", 22)
+	vb.add_theme_constant_override("separation", 20)
 	margin.add_child(vb)
 
 	var hdr := Label.new()
 	hdr.text = "PAUSED"
 	hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_style_label(hdr, 58)
+	_style_label(hdr, 54)
 	vb.add_child(hdr)
 
 	var res_btn := Button.new()
 	res_btn.text = "RESUME"
-	res_btn.custom_minimum_size = Vector2(0, 96)
-	res_btn.add_theme_stylebox_override("normal", _make_glass_style(Color(0.22, 0.86, 0.98, 0.82), Color(1, 1, 1, 0.95), 30, 2))
-	res_btn.add_theme_font_size_override("font_size", 36)
+	res_btn.custom_minimum_size = Vector2(0, 90)
+	res_btn.add_theme_stylebox_override("normal", _make_wispy_style(0.24, 0.85, 45, 2))
+	res_btn.add_theme_font_size_override("font_size", 34)
 	if _font_bold:
 		res_btn.add_theme_font_override("font", _font_bold)
 	res_btn.pressed.connect(func() -> void: resume_pressed.emit())
 	vb.add_child(res_btn)
 
 	var rst_btn := Button.new()
-	rst_btn.text = "RESTART RUN"
-	rst_btn.custom_minimum_size = Vector2(0, 90)
-	rst_btn.add_theme_stylebox_override("normal", _make_glass_style(Color(0.95, 0.98, 1.0, 0.30), Color(1, 1, 1, 0.72), 30, 2))
-	rst_btn.add_theme_font_size_override("font_size", 32)
+	rst_btn.text = "RESTART"
+	rst_btn.custom_minimum_size = Vector2(0, 84)
+	rst_btn.add_theme_stylebox_override("normal", _make_wispy_style(0.12, 0.58, 42, 1))
+	rst_btn.add_theme_font_size_override("font_size", 30)
 	if _font_bold:
 		rst_btn.add_theme_font_override("font", _font_bold)
 	rst_btn.pressed.connect(func() -> void: restart_pressed.emit())
 	vb.add_child(rst_btn)
+
+func _build_gameover_overlay() -> void:
+	_gameover_overlay = Control.new()
+	_gameover_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_gameover_overlay.visible = false
+	add_child(_gameover_overlay)
+
+	var dim := ColorRect.new()
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.04, 0.18, 0.34, 0.44)
+	_gameover_overlay.add_child(dim)
+
+	var card := PanelContainer.new()
+	card.anchor_left = 0.12
+	card.anchor_right = 0.88
+	card.anchor_top = 0.32
+	card.anchor_bottom = 0.66
+	card.add_theme_stylebox_override("panel", _make_wispy_style(0.16, 0.65, 34, 2))
+	_gameover_overlay.add_child(card)
+
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 36)
+	margin.add_theme_constant_override("margin_right", 36)
+	margin.add_theme_constant_override("margin_top", 38)
+	margin.add_theme_constant_override("margin_bottom", 38)
+	card.add_child(margin)
+
+	var vb := VBoxContainer.new()
+	vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	vb.add_theme_constant_override("separation", 20)
+	margin.add_child(vb)
+
+	var hdr := Label.new()
+	hdr.text = "RUN OVER"
+	hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_style_label(hdr, 60)
+	vb.add_child(hdr)
+
+	_gameover_sub = Label.new()
+	_gameover_sub.text = "Stage 1 · 0 Bubbles"
+	_gameover_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_style_label(_gameover_sub, 28, Color(0.92, 0.98, 1.0, 0.92), true)
+	vb.add_child(_gameover_sub)
+
+	var retry_btn := Button.new()
+	retry_btn.text = "RETRY"
+	retry_btn.custom_minimum_size = Vector2(0, 96)
+	retry_btn.add_theme_stylebox_override("normal", _make_wispy_style(0.26, 0.88, 48, 2))
+	retry_btn.add_theme_font_size_override("font_size", 38)
+	if _font_bold:
+		retry_btn.add_theme_font_override("font", _font_bold)
+	retry_btn.pressed.connect(func() -> void: restart_pressed.emit())
+	vb.add_child(retry_btn)
 
 func show_title() -> void:
 	_is_playing = false
@@ -448,6 +479,7 @@ func show_title() -> void:
 	_title_overlay.visible = true
 	_perk_overlay.visible = false
 	_pause_overlay.visible = false
+	_gameover_overlay.visible = false
 	_reset_touches()
 
 func show_gameplay() -> void:
@@ -456,10 +488,21 @@ func show_gameplay() -> void:
 	_title_overlay.visible = false
 	_perk_overlay.visible = false
 	_pause_overlay.visible = false
+	_gameover_overlay.visible = false
+
+func set_hud_visible(vis: bool) -> void:
+	_hud_root.visible = vis
 
 func show_pause() -> void:
 	_is_playing = false
 	_pause_overlay.visible = true
+	_reset_touches()
+
+func show_gameover(stage_num: int, bubbles: int) -> void:
+	_is_playing = false
+	_hud_root.visible = false
+	_gameover_overlay.visible = true
+	_gameover_sub.text = "Stage %d · %d Bubbles Popped" % [stage_num, bubbles]
 	_reset_touches()
 
 func show_perks(stage_num: int, choices: Array[Dictionary], coins_count: int) -> void:
@@ -467,7 +510,7 @@ func show_perks(stage_num: int, choices: Array[Dictionary], coins_count: int) ->
 	_hud_root.visible = false
 	_perk_overlay.visible = true
 	_reset_touches()
-	_perk_sub_lbl.text = "Stage %d Clear · %d Coins · Pick a Perk" % [stage_num, coins_count]
+	_perk_sub_lbl.text = "Stage %d Clear · %d Bubbles · Pick a Perk" % [stage_num, coins_count]
 
 	for ch in _perk_cards_box.get_children():
 		ch.queue_free()
@@ -475,13 +518,12 @@ func show_perks(stage_num: int, choices: Array[Dictionary], coins_count: int) ->
 	for p in choices:
 		var pid: String = str(p["id"])
 		var btn := Button.new()
-		btn.custom_minimum_size = Vector2(0, 175)
+		btn.custom_minimum_size = Vector2(0, 170)
 		btn.text = "[%s]  %s\n%s" % [str(p["tag"]), str(p["title"]), str(p["desc"])]
 		btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		btn.add_theme_stylebox_override("normal", _make_glass_style(Color(0.95, 0.99, 1.0, 0.36), Color(1, 1, 1, 0.80), 28, 2))
-		btn.add_theme_stylebox_override("hover", _make_glass_style(Color(0.75, 0.96, 1.0, 0.56), Color(1, 1, 1, 0.98), 28, 3))
-		btn.add_theme_stylebox_override("pressed", _make_glass_style(Color(0.32, 0.88, 0.98, 0.72), Color(1, 1, 1, 1.0), 28, 3))
-		btn.add_theme_font_size_override("font_size", 28)
+		btn.add_theme_stylebox_override("normal", _make_wispy_style(0.18, 0.65, 26, 2))
+		btn.add_theme_stylebox_override("pressed", _make_wispy_style(0.36, 0.95, 26, 2))
+		btn.add_theme_font_size_override("font_size", 27)
 		if _font_bold:
 			btn.add_theme_font_override("font", _font_bold)
 		btn.pressed.connect(func() -> void: perk_selected.emit(pid))
@@ -504,11 +546,19 @@ func set_abilities(has_jump: bool, has_dash: bool) -> void:
 	_jump_btn.visible = has_jump
 	_dash_btn.visible = has_dash
 
+func update_hearts(hp: int, max_hp: int = 3) -> void:
+	var s: String = ""
+	for i in range(max_hp):
+		if i > 0:
+			s += " "
+		s += "♥" if i < hp else "♡"
+	_hearts_lbl.text = s
+
 func update_stats(stage_num: int, progress_01: float, speed_kmh: int, coins_count: int, dash_cd_frac: float) -> void:
-	_stage_lbl.text = "STAGE %d" % stage_num
+	_stage_lbl.text = "STAGE %02d" % stage_num
 	_progress_bar.value = clampf(progress_01 * 100.0, 0.0, 100.0)
 	_speed_lbl.text = "%d KM/H" % speed_kmh
-	_coins_lbl.text = "%d" % coins_count
+	_coins_lbl.text = "○ %d" % coins_count
 	if _has_dash:
 		_dash_cd_bar.value = clampf(1.0 - dash_cd_frac, 0.0, 1.0)
 
@@ -526,7 +576,6 @@ func _process(delta: float) -> void:
 		_toast_timer -= delta
 		_toast_lbl.modulate.a = clampf(_toast_timer * 1.4, 0.0, 1.0)
 
-	# Keyboard fallback for desktop testing
 	if _is_playing and _steer_touch_idx == -1:
 		var kb_steer: float = 0.0
 		if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
@@ -537,7 +586,6 @@ func _process(delta: float) -> void:
 	if _is_playing and _drop_touch_idx == -1:
 		drop_held = Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN) or Input.is_key_pressed(KEY_SHIFT)
 
-	# Update sliding lever thumb visual
 	var track_w: float = _steer_track.size.x
 	var thumb_w: float = _steer_thumb.size.x
 	var travel: float = maxf(1.0, (track_w - thumb_w - 20.0) * 0.5)
