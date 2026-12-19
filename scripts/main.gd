@@ -52,7 +52,7 @@ const BIOMES: Array[Dictionary] = [
 		"sky_mid": Color(0.26, 0.68, 0.98),
 		"sky_horizon": Color(0.68, 0.93, 1.0),
 		"sky_ground": Color(0.24, 0.72, 0.86),
-		"fog": Color(0.58, 0.88, 1.0),
+		"fog": Color(0.62, 0.90, 1.0),
 		"sun": Color(1.0, 0.98, 0.92),
 	},
 	{
@@ -74,52 +74,8 @@ const BIOMES: Array[Dictionary] = [
 		"sky_mid": Color(0.22, 0.80, 0.98),
 		"sky_horizon": Color(0.74, 0.98, 0.98),
 		"sky_ground": Color(0.28, 0.84, 0.88),
-		"fog": Color(0.66, 0.95, 0.97),
+		"fog": Color(0.68, 0.96, 0.98),
 		"sun": Color(1.0, 0.99, 0.92),
-	},
-	{
-		"name": "SUNSET HIGHLANDS",
-		"grass_crest": Color(0.58, 0.42, 0.16),
-		"grass_mid": Color(0.32, 0.36, 0.16),
-		"grass_deep": Color(0.18, 0.28, 0.20),
-		"blade_root": Color(0.26, 0.32, 0.18),
-		"blade_mid": Color(0.38, 0.40, 0.17),
-		"blade_tip": Color(0.68, 0.50, 0.20),
-		"wind_band": Color(1.0, 0.86, 0.44),
-		"frozen_rivers": false,
-		"sand_dry": Color(0.88, 0.68, 0.54),
-		"sand_wet": Color(0.62, 0.44, 0.36),
-		"water_shallow": Color(0.36, 0.66, 0.86),
-		"water_mid": Color(0.14, 0.34, 0.72),
-		"water_deep": Color(0.08, 0.14, 0.42),
-		"sky_zenith": Color(0.20, 0.22, 0.62),
-		"sky_mid": Color(0.88, 0.52, 0.56),
-		"sky_horizon": Color(1.0, 0.82, 0.60),
-		"sky_ground": Color(0.76, 0.50, 0.48),
-		"fog": Color(0.96, 0.76, 0.60),
-		"sun": Color(1.0, 0.86, 0.66),
-	},
-	{
-		"name": "CRYSTAL ALPINE",
-		"grass_crest": Color(0.68, 0.80, 0.91),
-		"grass_mid": Color(0.48, 0.66, 0.83),
-		"grass_deep": Color(0.30, 0.50, 0.72),
-		"blade_root": Color(0.56, 0.76, 0.82),
-		"blade_mid": Color(0.62, 0.82, 0.85),
-		"blade_tip": Color(0.56, 0.78, 0.78),
-		"wind_band": Color(0.78, 0.88, 0.96),
-		"frozen_rivers": true,
-		"sand_dry": Color(0.88, 0.94, 0.99),
-		"sand_wet": Color(0.64, 0.78, 0.90),
-		"water_shallow": Color(0.68, 0.94, 1.0),
-		"water_mid": Color(0.36, 0.76, 0.96),
-		"water_deep": Color(0.18, 0.48, 0.84),
-		"sky_zenith": Color(0.08, 0.34, 0.84),
-		"sky_mid": Color(0.36, 0.74, 0.98),
-		"sky_horizon": Color(0.84, 0.96, 1.0),
-		"sky_ground": Color(0.56, 0.82, 0.96),
-		"fog": Color(0.78, 0.94, 1.0),
-		"sun": Color(0.95, 0.98, 1.0),
 	},
 	{
 		"name": "GOLDEN DESERT",
@@ -141,8 +97,99 @@ const BIOMES: Array[Dictionary] = [
 		"sky_mid": Color(0.90, 0.66, 0.48),
 		"sky_horizon": Color(1.0, 0.86, 0.60),
 		"sky_ground": Color(0.84, 0.54, 0.32),
-		"fog": Color(0.98, 0.80, 0.56),
+		"fog": Color(0.98, 0.82, 0.58),
 		"sun": Color(1.0, 0.92, 0.74),
+	},
+	{
+		"name": "CRYSTAL ALPINE",
+		"grass_crest": Color(0.68, 0.80, 0.91),
+		"grass_mid": Color(0.48, 0.66, 0.83),
+		"grass_deep": Color(0.30, 0.50, 0.72),
+		"blade_root": Color(0.56, 0.76, 0.82),
+		"blade_mid": Color(0.62, 0.82, 0.85),
+		"blade_tip": Color(0.56, 0.78, 0.78),
+		"wind_band": Color(0.78, 0.88, 0.96),
+		"frozen_rivers": true,
+		"sand_dry": Color(0.88, 0.94, 0.99),
+		"sand_wet": Color(0.64, 0.78, 0.90),
+		"water_shallow": Color(0.68, 0.94, 1.0),
+		"water_mid": Color(0.36, 0.76, 0.96),
+		"water_deep": Color(0.18, 0.48, 0.84),
+		"sky_zenith": Color(0.08, 0.34, 0.84),
+		"sky_mid": Color(0.36, 0.74, 0.98),
+		"sky_horizon": Color(0.84, 0.96, 1.0),
+		"sky_ground": Color(0.56, 0.82, 0.96),
+		"fog": Color(0.80, 0.95, 1.0),
+		"sun": Color(0.95, 0.98, 1.0),
+	},
+	{
+		"name": "SUNLIT CORAL LAGOON",
+		"is_coral": true,
+		"grass_crest": Color(0.44, 0.84, 0.86),
+		"grass_mid": Color(0.18, 0.64, 0.76),
+		"grass_deep": Color(0.06, 0.38, 0.60),
+		"blade_root": Color(0.36, 0.82, 0.86),
+		"blade_mid": Color(0.56, 0.92, 0.94),
+		"blade_tip": Color(0.82, 0.99, 0.98),
+		"wind_band": Color(0.88, 1.0, 0.99),
+		"frozen_rivers": false,
+		"sand_dry": Color(0.86, 0.96, 0.96),
+		"sand_wet": Color(0.54, 0.84, 0.88),
+		"water_shallow": Color(0.24, 1.0, 0.94),
+		"water_mid": Color(0.08, 0.80, 0.94),
+		"water_deep": Color(0.02, 0.44, 0.74),
+		"sky_zenith": Color(0.02, 0.48, 0.82),
+		"sky_mid": Color(0.16, 0.82, 0.92),
+		"sky_horizon": Color(0.66, 0.98, 0.98),
+		"sky_ground": Color(0.24, 0.82, 0.88),
+		"fog": Color(0.38, 0.84, 0.92),
+		"sun": Color(0.92, 1.0, 0.98),
+	},
+	{
+		"name": "SAKURA SUNSET SPRINGS",
+		"is_sakura": true,
+		"grass_crest": Color(0.66, 0.74, 0.44),
+		"grass_mid": Color(0.38, 0.56, 0.34),
+		"grass_deep": Color(0.22, 0.40, 0.30),
+		"blade_root": Color(0.38, 0.56, 0.34),
+		"blade_mid": Color(0.54, 0.68, 0.40),
+		"blade_tip": Color(0.96, 0.76, 0.78),
+		"wind_band": Color(1.0, 0.86, 0.88),
+		"frozen_rivers": false,
+		"sand_dry": Color(0.92, 0.78, 0.68),
+		"sand_wet": Color(0.66, 0.52, 0.48),
+		"water_shallow": Color(0.24, 0.94, 0.92),
+		"water_mid": Color(0.10, 0.72, 0.88),
+		"water_deep": Color(0.06, 0.36, 0.66),
+		"sky_zenith": Color(0.32, 0.28, 0.66),
+		"sky_mid": Color(0.98, 0.60, 0.62),
+		"sky_horizon": Color(1.0, 0.86, 0.70),
+		"sky_ground": Color(0.92, 0.64, 0.62),
+		"fog": Color(1.0, 0.84, 0.72),
+		"sun": Color(1.0, 0.90, 0.76),
+	},
+	{
+		"name": "AQUA GLASS METROPOLIS",
+		"is_metro": true,
+		"grass_crest": Color(0.64, 0.90, 0.98),
+		"grass_mid": Color(0.18, 0.66, 0.86),
+		"grass_deep": Color(0.06, 0.38, 0.66),
+		"blade_root": Color(0.44, 0.86, 0.95),
+		"blade_mid": Color(0.66, 0.94, 0.98),
+		"blade_tip": Color(0.92, 0.99, 1.0),
+		"wind_band": Color(0.92, 1.0, 1.0),
+		"frozen_rivers": false,
+		"sand_dry": Color(0.88, 0.96, 1.0),
+		"sand_wet": Color(0.56, 0.84, 0.96),
+		"water_shallow": Color(0.30, 0.98, 1.0),
+		"water_mid": Color(0.10, 0.76, 0.98),
+		"water_deep": Color(0.04, 0.38, 0.78),
+		"sky_zenith": Color(0.06, 0.44, 0.96),
+		"sky_mid": Color(0.28, 0.78, 1.0),
+		"sky_horizon": Color(0.80, 0.97, 1.0),
+		"sky_ground": Color(0.44, 0.86, 0.98),
+		"fog": Color(0.48, 0.86, 0.98),
+		"sun": Color(0.98, 1.0, 1.0),
 	},
 ]
 
@@ -176,6 +223,9 @@ var _grounded: bool = true
 var _slamming: bool = false
 var _prev_slam: bool = false
 var _was_slamming_air: bool = false
+var _alignment_score: float = 0.0
+var _sakura_petals: CPUParticles3D
+var _lagoon_bubbles: CPUParticles3D
 var _in_water: bool = false
 var _water_skim_timer: float = 0.0
 var _dissolve_pct: float = 0.0
@@ -264,9 +314,57 @@ func _setup_environment() -> void:
 	env.fog_mode = Environment.FOG_MODE_DEPTH
 	env.fog_light_color = Color(0.58, 0.88, 1.0)
 	env.fog_light_energy = 1.0
-	env.fog_depth_begin = 210.0
-	env.fog_depth_end = 650.0
+	env.fog_depth_begin = 195.0
+	env.fog_depth_end = 590.0
 	env.fog_sky_affect = 0.0
+
+	# Lightweight player-following biome ambiance emitters (CPUParticles3D for 60 FPS mobile!)
+	_sakura_petals = CPUParticles3D.new()
+	_sakura_petals.amount = 34
+	_sakura_petals.lifetime = 3.8
+	_sakura_petals.emitting = false
+	_sakura_petals.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	_sakura_petals.emission_box_extents = Vector3(28.0, 12.0, 32.0)
+	_sakura_petals.direction = Vector3(0.45, -0.55, 0.25)
+	_sakura_petals.spread = 35.0
+	_sakura_petals.gravity = Vector3(0.8, -1.6, 0.0)
+	_sakura_petals.initial_velocity_min = 2.0
+	_sakura_petals.initial_velocity_max = 5.5
+	var p_mesh := QuadMesh.new()
+	p_mesh.size = Vector2(0.46, 0.28)
+	var p_mat := StandardMaterial3D.new()
+	p_mat.albedo_color = Color(1.0, 0.78, 0.86)
+	p_mat.emission_enabled = true
+	p_mat.emission = Color(1.0, 0.72, 0.84)
+	p_mat.emission_energy_multiplier = 0.55
+	p_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	p_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	p_mesh.material = p_mat
+	_sakura_petals.mesh = p_mesh
+	add_child(_sakura_petals)
+
+	_lagoon_bubbles = CPUParticles3D.new()
+	_lagoon_bubbles.amount = 24
+	_lagoon_bubbles.lifetime = 4.6
+	_lagoon_bubbles.emitting = false
+	_lagoon_bubbles.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	_lagoon_bubbles.emission_box_extents = Vector3(32.0, 14.0, 36.0)
+	_lagoon_bubbles.direction = Vector3(0.0, 1.0, 0.0)
+	_lagoon_bubbles.spread = 22.0
+	_lagoon_bubbles.gravity = Vector3(0.0, 0.85, 0.0)
+	_lagoon_bubbles.initial_velocity_min = 1.4
+	_lagoon_bubbles.initial_velocity_max = 3.2
+	var b_mesh := SphereMesh.new()
+	b_mesh.radius = 0.65
+	b_mesh.height = 1.30
+	b_mesh.radial_segments = 10
+	b_mesh.rings = 6
+	var b_mat := ShaderMaterial.new()
+	b_mat.shader = load("res://shaders/soap_bubble.gdshader")
+	b_mat.set_shader_parameter("tint_shift", 1.8)
+	b_mesh.material = b_mat
+	_lagoon_bubbles.mesh = b_mesh
+	add_child(_lagoon_bubbles)
 
 	var we := WorldEnvironment.new()
 	we.environment = env
@@ -381,6 +479,12 @@ func _update_biome_atmosphere(player_d: float) -> String:
 
 	if audio != null:
 		audio.set_biome_music(idx_a)
+	if _sakura_petals != null:
+		_sakura_petals.emitting = bool(BIOMES[idx_a].get("is_sakura", false))
+		_sakura_petals.global_position = Vector3(_pos.x, _pos.y + 10.0, _pos.z - 20.0)
+	if _lagoon_bubbles != null:
+		_lagoon_bubbles.emitting = bool(BIOMES[idx_a].get("is_coral", false))
+		_lagoon_bubbles.global_position = Vector3(_pos.x, _pos.y + 4.0, _pos.z - 22.0)
 	return str(BIOMES[idx_a]["name"])
 
 func _start_attract() -> void:
@@ -781,12 +885,14 @@ func _update_gameplay(dt: float) -> void:
 	var w_dir := Vector2(_vel.x, _vel.z)
 	w_dir = Vector2(0.0, -1.0) if w_dir.length_squared() < 0.01 else w_dir.normalized()
 	course.update_water_ripples(_water_ripple_pos, w_dir, _skim_intensity, _water_ripple_t, _water_ripple_amp)
-	course.spawn_and_update_dew(dt, _pos, _grounded, _in_water, _speed)
+	var on_des_now: bool = course.is_desert_at_d(maxf(0.0, -_pos.z))
+	course.spawn_and_update_dew(dt, _pos, _grounded and not on_des_now, _in_water, _speed)
 	skyline.update_skyline(dt, _pos, course.center_x(-_pos.z))
 	var gy: float = course.surface_height_at(_pos.x, _pos.z)
 	var surf_nrm: Vector3 = Vector3.UP if _in_water else course.normal_at(_pos.x, _pos.z)
 	droplet.global_position = _pos
-	droplet.update_visual(dt, _vel, steer, _grounded, _slamming, _in_water, gy, _invuln_timer > 0.0, _air_time, _fast_skimming, _dissolve_pct, surf_nrm)
+	_alignment_score = _compute_alignment_score()
+	droplet.update_visual(dt, _vel, steer, _grounded, _slamming, _in_water, gy, _invuln_timer > 0.0, _air_time, _fast_skimming, _dissolve_pct, surf_nrm, _alignment_score)
 	droplet.update_desert_trail(dt, _grounded and not _in_water and course.is_desert_at_d(maxf(0.0, -_pos.z)), _pos, surf_nrm, _vel, _speed * 3.6)
 
 	var items: Dictionary = course.animate_items(dt, _pos, float(_stats["magnet"]))
@@ -982,12 +1088,13 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 			droplet.trigger_boost_flash()
 			audio.play_glass_ramp()
 			var rk: String = str(_active_rail.get("kind", "palm_rail"))
-			if rk == "aurora_rail":
-				hud.show_toast("AURORA SKY RAIL!")
-			elif rk == "oasis_rail":
-				hud.show_toast("OASIS SKY RAIL!")
-			else:
-				hud.show_toast("PALM SKY RAIL!")
+			match rk:
+				"aurora_rail": hud.show_toast("AURORA SKY RAIL!")
+				"oasis_rail": hud.show_toast("OASIS SKY RAIL!")
+				"coral_rail": hud.show_toast("CORAL ARCH RAIL!")
+				"sakura_rail": hud.show_toast("SAKURA SKY RAIL!")
+				"metro_rail": hud.show_toast("GLASS SKYWALK RAIL!")
+				_: hud.show_toast("PALM SKY RAIL!")
 			return
 
 	var target_lat: float = steer * STEER_MAX_LAT
@@ -1302,7 +1409,8 @@ func _update_camera(dt: float, steer: float) -> void:
 	# Dynamic downward look-ahead pitch during high launches & steep dives
 	var look_ahead: float = lerpf(24.0, 44.0, air_01) - dive_01 * 6.0
 	var look_z: float = _pos.z - look_ahead
-	var look_drop: float = air_01 * 6.2 + dive_01 * 5.8
+	var steep_drop: float = clampf(-slope * 9.5, 0.0, 5.2)
+	var look_drop: float = air_01 * 6.8 + dive_01 * 6.4 + steep_drop
 	var target_look := Vector3(_pos.x + steer * 2.4, _pos.y + 1.4 - uphill_drop * 0.3 - look_drop, look_z)
 	if not _cam_look.is_finite():
 		_cam_look = target_look
@@ -1325,3 +1433,21 @@ func _update_camera(dt: float, steer: float) -> void:
 	var target_sl: float = clampf((spd_kmh - 88.0) / 110.0, 0.0, 0.90) + dive_01 * 0.42 + _boost_flash_t * 0.35
 	_speed_lines_cur = lerpf(_speed_lines_cur, clampf(target_sl, 0.0, 1.0), minf(1.0, dt * 9.0))
 	hud.update_speed_lines(_speed_lines_cur, dive_01, _boost_flash_t)
+
+func _compute_alignment_score() -> float:
+	if _grounded or _on_rail:
+		return 0.0
+	var look_z: float = _pos.z - clampf(_speed * 0.12, 1.5, 6.0)
+	var slope: float = course.surface_slope_at(_pos.x, look_z)
+	var v_dir := Vector2(maxf(4.0, -_vel.z), _vel.y).normalized()
+	var g_dir := Vector2(1.0, slope).normalized()
+	var angle_deg: float = rad_to_deg(acos(clampf(v_dir.dot(g_dir), -1.0, 1.0)))
+	# Upslope or harsh steep angle mismatch -> BAD (-1.0) even if holding DROP!
+	if slope > 0.04 or angle_deg > GOOD_ANGLE_DEG:
+		var bad_mag: float = clampf((angle_deg - GOOD_ANGLE_DEG) / 20.0 + maxf(0.0, slope) * 3.2, 0.45, 1.0)
+		return -bad_mag
+	# Clean downslope trajectory match -> PERFECT (+0.65..+1.0)!
+	var perf_thresh: float = PERFECT_ANGLE_DEG * (1.25 if _slamming else 1.0)
+	if slope < -0.05 and angle_deg < perf_thresh:
+		return clampf(1.0 - (angle_deg / maxf(1.0, perf_thresh)) * 0.30, 0.68, 1.0)
+	return clampf((GOOD_ANGLE_DEG - angle_deg) / maxf(1.0, GOOD_ANGLE_DEG) * 0.40 - 0.12, -0.35, 0.35)

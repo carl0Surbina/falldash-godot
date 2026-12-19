@@ -26,6 +26,10 @@ uniform float trans_d_start = 1670.0;
 uniform float trans_d_end = 1930.0;
 uniform float desert_a : hint_range(0.0, 1.0) = 0.0;
 uniform float desert_b : hint_range(0.0, 1.0) = 0.0;
+uniform float metro_a : hint_range(0.0, 1.0) = 0.0;
+uniform float metro_b : hint_range(0.0, 1.0) = 0.0;
+uniform float coral_a : hint_range(0.0, 1.0) = 0.0;
+uniform float coral_b : hint_range(0.0, 1.0) = 0.0;
 
 uniform vec3 cliff_light : source_color = vec3(0.62, 0.55, 0.46);
 uniform vec3 cliff_dark : source_color = vec3(0.34, 0.29, 0.23);
@@ -331,6 +335,36 @@ void fragment() {
 			final_rough = mix(final_rough, 0.52, desert_f);
 			final_spec = mix(final_spec, 0.54, desert_f);
 		}
+	}
+
+	// Biome 4: Sunlit Coral Lagoon — rich sunlit turquoise-pearly dunes with vivid underwater caustic ribbons!
+	float coral_f = mix(coral_a, coral_b, bt);
+	if (coral_f > 0.001) {
+		float c1 = sin(world_pos.x * 0.24 + world_pos.z * 0.18 + TIME * 1.4) * cos(world_pos.x * 0.16 - world_pos.z * 0.26 - TIME * 1.1);
+		float c2 = sin((world_pos.x - world_pos.z) * 0.34 + TIME * 1.9);
+		float caustic = pow(clamp(0.5 + 0.5 * (c1 * 0.65 + c2 * 0.35), 0.0, 1.0), 3.6);
+		float sun_l = clamp(dot(normalize(world_norm), normalize(vec3(-0.35, 0.82, 0.42))) * 0.5 + 0.5, 0.0, 1.0);
+		vec3 pearl_dune = mix(vec3(0.08, 0.46, 0.62), vec3(0.54, 0.88, 0.86), smoothstep(0.18, 0.90, sun_l));
+		col = mix(col, pearl_dune, coral_f * 0.62);
+		final_em += vec3(0.32, 0.96, 0.92) * caustic * coral_f * 0.42;
+		final_rough = mix(final_rough, 0.26, coral_f);
+		final_spec = mix(final_spec, 0.86, coral_f);
+	}
+	// Biome 6: Aqua Glass Metropolis — sleek glossy white-ceramic & deep reflective cerulean-teal glass hills!
+	float metro_f = mix(metro_a, metro_b, bt);
+	if (metro_f > 0.001) {
+		vec2 g_uv = abs(fract(world_pos.xz * 0.075) - 0.5);
+		float grid_line = 1.0 - smoothstep(0.455, 0.495, max(g_uv.x, g_uv.y));
+		float inv_grid = 1.0 - grid_line;
+		float sheen = smoothstep(0.20, 0.92, dot(normalize(world_norm), normalize(vec3(-0.38, 0.82, 0.42))));
+		vec3 ceramic = mix(vec3(0.09, 0.48, 0.72), vec3(0.78, 0.94, 0.99), sheen);
+		ceramic = mix(ceramic, vec3(0.04, 0.34, 0.58), inv_grid * 0.48);
+		col = mix(col, ceramic, metro_f * 0.80);
+		final_em += vec3(0.16, 0.78, 0.96) * inv_grid * metro_f * 0.22;
+		final_nrm = mix(final_nrm, vec3(0.5, 0.5, 1.0), metro_f * 0.85);
+		final_nrm_depth = mix(final_nrm_depth, 0.08, metro_f);
+		final_rough = mix(final_rough, 0.09, metro_f);
+		final_spec = mix(final_spec, 0.96, metro_f);
 	}
 
 	ALBEDO = col;

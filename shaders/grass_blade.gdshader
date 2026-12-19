@@ -128,7 +128,7 @@ void vertex() {
 	// Smooth distance shrink (85m..138m) so distant grass melts seamlessly into the terrain!
 	vec3 cam_pos = (INV_VIEW_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
 	v_dist = length(wpos - cam_pos);
-	float dist_scale = 1.0 - smoothstep(82.0, 138.0, v_dist);
+	float dist_scale = 1.0 - smoothstep(64.0, 110.0, v_dist);
 	VERTEX *= dist_scale;
 
 	mat3 inv_m = inverse(mat3(MODEL_MATRIX));
@@ -141,7 +141,7 @@ void vertex() {
 }
 
 void fragment() {
-	if (v_dist > 140.0) {
+	if (v_dist > 112.0) {
 		discard;
 	}
 	// CRITICAL: Force EXACT terrain view-space normal on BOTH front & back faces -> ZERO dark blades & 100% invisible roots!

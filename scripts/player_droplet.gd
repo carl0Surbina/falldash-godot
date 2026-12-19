@@ -66,6 +66,10 @@ var _sand_trail_pts: Array[Dictionary] = []
 var _sand_trail_was_down: bool = false
 var _skim_wake_cur: float = 0.0
 var _flip_kind: int = 0
+var _align_cur: float = 0.0
+var _on_desert_ground: bool = false
+var _fish_body_mat: StandardMaterial3D
+var _fish_body_base_em: Color = Color(1.0, 0.56, 0.14)
 
 var _scale_cur: Vector3 = Vector3.ONE
 var _scale_vel: Vector3 = Vector3.ZERO
@@ -276,6 +280,8 @@ func _rebuild_fish_mesh(fish_id: String) -> void:
 			body_scale = Vector3(0.52, 1.04, 1.36)
 
 	var body_mat := _make_fish_mat(body_col, 0.28, 0.24)
+	_fish_body_mat = body_mat
+	_fish_body_base_em = body_col
 	var belly_mat := _make_fish_mat(belly_col, 0.16, 0.28)
 	var fin_mat := _make_fish_mat(fin_col, 0.24, 0.22, 1.0, true)
 	var tail_mat := _make_fish_mat(tail_col, 0.26, 0.22, 1.0, true)
@@ -937,14 +943,9 @@ func _build_particles() -> void:
 	_sand_trail_mi.mesh = _sand_trail_mesh
 	_sand_trail_mi.top_level = true
 	_sand_trail_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var st_mat := StandardMaterial3D.new()
-	st_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	st_mat.vertex_color_use_as_albedo = true
-	st_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	st_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	var st_mat := ShaderMaterial.new()
+	st_mat.shader = load("res://shaders/sand_trail.gdshader")
 	st_mat.render_priority = 2
-	st_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	st_mat.no_depth_test = false
 	_sand_trail_mi.material_override = st_mat
 	add_child(_sand_trail_mi)
 
@@ -995,9 +996,11 @@ func _align_y_to(dir: Vector3) -> Basis:
 	var fwd_v: Vector3 = up_v.cross(right_v).normalized()
 	return Basis(right_v, up_v, fwd_v).orthonormalized()
 
-func update_visual(dt: float, vel: Vector3, steer: float, grounded: bool, slamming: bool, in_water: bool, ground_y: float, invuln_blink: bool = false, air_time: float = 0.0, fast_skimming: bool = false, dissolve_pct: float = 0.0, ground_normal: Vector3 = Vector3.UP) -> void:
+func update_visual(dt: float, vel: Vector3, steer: float, grounded: bool, slamming: bool, in_water: bool, ground_y: float, invuln_blink: bool = false, air_time: float = 0.0, fast_skimming: bool = false, dissolve_pct: float = 0.0, ground_normal: Vector3 = Vector3.UP, alignment_score: float = 0.0) -> void:
 	var speed: float = maxf(8.0, Vector2(vel.x, vel.z).length())
 	var height_above: float = maxf(0.0, global_position.y - ground_y)
+	var target_align: float = clampf(alignment_score, -1.0, 1.0) if not grounded else 0.0
+	_align_cur = lerpf(_align_cur, target_align, minf(1.0, dt * 11.0))
 
 	# 1. Velocity-aligned teardrop tail + turn banking lean
 	var eff_vel: Vector3 = vel
@@ -1029,14 +1032,16 @@ func update_visual(dt: float, vel: Vector3, steer: float, grounded: bool, slammi
 	# 2. Truly fluid, bouncy underdamped harmonic spring squash & stretch!
 	var speed_frac: float = clampf((speed - 14.0) / 42.0, 0.0, 1.0)
 	var target := Vector3.ONE
+	var perf_01: float = clampf(_align_cur, 0.0, 1.0) if not grounded else 0.0
+	var bad_01: float = clampf(-_align_cur, 0.0, 1.0) if not grounded else 0.0
 	if slamming and not grounded:
-		# Sleek elongated diving teardrop during DROP!
-		target = Vector3(0.74, 1.44, 0.74)
+		# Sleek elongated diving teardrop during DROP (extra streamlined when PERFECT!)
+		target = Vector3(0.74 - perf_01 * 0.07 + bad_01 * 0.18, 1.44 + perf_01 * 0.12 - bad_01 * 0.34, 0.74 + perf_01 * 0.14 + bad_01 * 0.12)
 	elif not grounded:
-		# Airborne suspended-water globule oscillation (alive, never a rigid marble!)
-		_air_osc_time += dt * 7.2
-		var osc: float = sin(_air_osc_time) * 0.09
-		target = Vector3(0.90 + osc, 1.18 + speed_frac * 0.16 - osc * 1.3, 0.90 + osc)
+		# Airborne suspended-water globule: streamlined teardrop on PERFECT, flattened wobble on BAD!
+		_air_osc_time += dt * (7.2 + bad_01 * 12.0)
+		var osc: float = sin(_air_osc_time) * (0.09 + bad_01 * 0.06)
+		target = Vector3(0.90 + osc - perf_01 * 0.12 + bad_01 * 0.18, 1.18 + speed_frac * 0.16 - osc * 1.3 + perf_01 * 0.16 - bad_01 * 0.28, 0.90 + osc + perf_01 * 0.20)
 	else:
 		# Grounded gliding: subtle belly compression + speed elongation along travel axis
 		target = Vector3(1.10 + speed_frac * 0.08, 1.06 + speed_frac * 0.22, 0.92)
@@ -1077,6 +1082,7 @@ func update_visual(dt: float, vel: Vector3, steer: float, grounded: bool, slammi
 		if shadow_mat:
 			shadow_mat.set_shader_parameter("in_water", 1.0 if in_water else 0.0)
 			shadow_mat.set_shader_parameter("airborne_01", air_01)
+			shadow_mat.set_shader_parameter("alignment_score", _align_cur)
 	center_pivot.visible = (not invuln_blink) or ((int(Time.get_ticks_msec() / 70) % 2) == 0)
 
 	# Twin V-shaped side wake waves & outward side spray when fast-skimming a river!
@@ -1101,7 +1107,7 @@ func update_visual(dt: float, vel: Vector3, steer: float, grounded: bool, slammi
 	if dive_stream_particles:
 		dive_stream_particles.emitting = slamming and not grounded
 	if wake_particles:
-		wake_particles.emitting = not _crashed
+		wake_particles.emitting = (not _crashed) and (not _on_desert_ground)
 		wake_particles.scale_amount_max = lerpf(1.05, 1.65, speed_frac)
 
 	# 3. Juicy multi-frequency 3D liquid surface ripples + grounded belly flatten + turn slosh
@@ -1113,6 +1119,8 @@ func update_visual(dt: float, vel: Vector3, steer: float, grounded: bool, slammi
 	droplet_mat.set_shader_parameter("wobble_amp", clampf(wobble, 0.050, 0.145))
 	droplet_mat.set_shader_parameter("ground_flat", _ground_flat_cur)
 	droplet_mat.set_shader_parameter("slosh_x", _slosh_cur)
+	droplet_mat.set_shader_parameter("alignment_score", _align_cur)
+	droplet_mat.set_shader_parameter("airborne_01", clampf((height_above - 0.35) / 6.0, 0.0, 1.0) if not grounded else 0.0)
 
 	# 4. Crisp physics-driven goldfish swimming + 50% IN-BUBBLE 360-deg flip on high air (Gary ALWAYS stays inside!)
 	_swim_time += dt * (7.5 + speed_frac * 9.5)
@@ -1149,7 +1157,12 @@ func update_visual(dt: float, vel: Vector3, steer: float, grounded: bool, slammi
 	var fish_x: float = _fish_lag_x
 	var fish_y: float = sin(_swim_time * 0.65) * 0.045 + _fish_lag_y
 	var fish_z: float = 0.0
-	var fish_pitch: float = clampf(vel.y * 0.020, -0.35, 0.35) if not grounded else 0.0
+	var dive_angle: float = atan2(vel.y, maxf(8.0, -vel.z))
+	var fish_pitch: float = clampf(dive_angle * (0.85 if slamming else 0.58), -0.78, 0.55) if not grounded else 0.0
+	if _fish_body_mat != null:
+		var g_perf: float = clampf(_align_cur, 0.0, 1.0) if not grounded else 0.0
+		_fish_body_mat.emission = _fish_body_base_em.lerp(Color(1.0, 0.92, 0.38), g_perf * 0.85)
+		_fish_body_mat.emission_energy_multiplier = lerpf(0.28, 1.15, g_perf)
 	var fish_yaw: float = -steer * 0.30
 	var fish_roll: float = -steer * 0.36
 	var tail_freq: float = 1.0
@@ -1324,42 +1337,47 @@ func clear_desert_trail() -> void:
 		desert_sand_spray.emitting = false
 
 func update_desert_trail(dt: float, on_desert_ground: bool, world_pos: Vector3, surf_norm: Vector3, vel: Vector3, speed_kmh: float) -> void:
+	_on_desert_ground = on_desert_ground
 	if desert_sand_spray != null:
-		desert_sand_spray.emitting = on_desert_ground and not _crashed and speed_kmh > 32.0
+		desert_sand_spray.emitting = on_desert_ground and not _crashed and speed_kmh > 28.0
+		if desert_sand_spray.emitting:
+			desert_sand_spray.global_position = world_pos + Vector3(0.0, 0.14, 0.18)
+	if wake_particles != null and on_desert_ground:
+		wake_particles.emitting = false
 
-	# Age existing samples & prune anything > 32m behind or older than 2.2s
-	var kept: Array[Dictionary] = []
-	for pt in _sand_trail_pts:
+	# Age existing trail vertices & prune faded points (smooth 2.2s Journey persistence)
+	var i_keep: int = 0
+	for i in range(_sand_trail_pts.size()):
+		var pt: Dictionary = _sand_trail_pts[i]
 		var age: float = float(pt["age"]) + dt
-		var ppos: Vector3 = pt["pos"] as Vector3
-		if age < 2.2 and ppos.distance_squared_to(world_pos) < 1100.0:
+		if age < 2.2:
 			pt["age"] = age
-			kept.append(pt)
-	_sand_trail_pts = kept
+			_sand_trail_pts[i_keep] = pt
+			i_keep += 1
+	_sand_trail_pts.resize(i_keep)
 
-	if on_desert_ground and not _crashed:
-		var nrm: Vector3 = surf_norm.normalized() if surf_norm.length_squared() > 0.01 else Vector3.UP
-		# Lift cleanly +0.16m along normal so ribbon NEVER clips into the 3m terrain mesh chord!
-		var sample_pos: Vector3 = world_pos + nrm * 0.16
-		var need_add: bool = _sand_trail_pts.is_empty() or not _sand_trail_was_down
-		if not need_add:
-			var prev_p: Vector3 = _sand_trail_pts[_sand_trail_pts.size() - 1]["pos"] as Vector3
-			if prev_p.distance_squared_to(sample_pos) >= 0.45:
-				need_add = true
-		if need_add:
+	if on_desert_ground and not _crashed and vel.length_squared() > 16.0:
+		var nrm: Vector3 = surf_norm.normalized()
+		# Gentle +0.055m terrain-normal lift prevents any slope z-fighting!
+		var p_now: Vector3 = world_pos + nrm * 0.055
+		var need_pt: bool = _sand_trail_pts.is_empty() or (not _sand_trail_was_down)
+		if not need_pt:
+			var last_p: Vector3 = _sand_trail_pts[_sand_trail_pts.size() - 1]["pos"] as Vector3
+			if last_p.distance_squared_to(p_now) >= 1.15 * 1.15:
+				need_pt = true
+		if need_pt:
 			_sand_trail_pts.append({
-				"pos": sample_pos,
+				"pos": p_now,
 				"normal": nrm,
 				"age": 0.0,
 				"break": not _sand_trail_was_down,
 			})
-			if _sand_trail_pts.size() > 76:
+			if _sand_trail_pts.size() > 72:
 				_sand_trail_pts.pop_front()
 		_sand_trail_was_down = true
 	else:
 		_sand_trail_was_down = false
 
-	# Rebuild silky-smooth continuous carved Journey sand groove (shared mitered vertices -> ZERO stair-steps!)
 	if _sand_trail_mesh == null:
 		return
 	_sand_trail_mesh.clear_surfaces()
@@ -1367,7 +1385,6 @@ func update_desert_trail(dt: float, on_desert_ground: bool, world_pos: Vector3, 
 	if npts < 2:
 		return
 
-	# Precompute smooth averaged lateral right vectors at every vertex so adjacent quads share exact edge positions!
 	var rights: Array[Vector3] = []
 	rights.resize(npts)
 	for i in range(npts):
@@ -1382,12 +1399,9 @@ func update_desert_trail(dt: float, on_desert_ground: bool, world_pos: Vector3, 
 			tang = ((_sand_trail_pts[i + 1]["pos"] as Vector3) - pi)
 		elif has_prev:
 			tang = (pi - (_sand_trail_pts[i - 1]["pos"] as Vector3))
-		if tang.length_squared() < 0.0001:
-			tang = Vector3(0.0, 0.0, -1.0)
-		else:
-			tang = tang.normalized()
+		tang = tang.normalized() if tang.length_squared() >= 0.0001 else Vector3(0.0, 0.0, -1.0)
 		var rv: Vector3 = tang.cross(ni)
-		rights[i] = rv.normalized() if rv.length_squared() > 0.0001 else Vector3.RIGHT
+		rights[i] = rv.normalized() if rv.length_squared() >= 0.0001 else Vector3.RIGHT
 
 	var begun: bool = false
 	for i in range(npts - 1):
@@ -1395,12 +1409,9 @@ func update_desert_trail(dt: float, on_desert_ground: bool, world_pos: Vector3, 
 		var b: Dictionary = _sand_trail_pts[i + 1]
 		if bool(b["break"]):
 			continue
-		# Smooth taper at both head (newest) and tail (oldest)
-		var t_tail_a: float = clampf(1.0 - float(a["age"]) / 2.0, 0.0, 1.0)
-		var t_tail_b: float = clampf(1.0 - float(b["age"]) / 2.0, 0.0, 1.0)
-		var fa: float = t_tail_a * t_tail_a * (3.0 - 2.0 * t_tail_a)
-		var fb: float = t_tail_b * t_tail_b * (3.0 - 2.0 * t_tail_b)
-		if fa <= 0.01 and fb <= 0.01:
+		var age_a: float = clampf(float(a["age"]) / 2.2, 0.0, 1.0)
+		var age_b: float = clampf(float(b["age"]) / 2.2, 0.0, 1.0)
+		if age_a >= 0.99 and age_b >= 0.99:
 			continue
 		if not begun:
 			_sand_trail_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -1409,44 +1420,18 @@ func update_desert_trail(dt: float, on_desert_ground: bool, world_pos: Vector3, 
 		var pb: Vector3 = b["pos"] as Vector3
 		var ra: Vector3 = rights[i]
 		var rb: Vector3 = rights[i + 1]
+		var wa: float = lerpf(1.08, 0.42, age_a)
+		var wb: float = lerpf(1.08, 0.42, age_b)
+		var al: Vector3 = pa - ra * wa
+		var ar: Vector3 = pa + ra * wa
+		var bl: Vector3 = pb - rb * wb
+		var br: Vector3 = pb + rb * wb
 
-		var wa_in: float = 0.44 * (0.45 + 0.55 * fa)
-		var wb_in: float = 0.44 * (0.45 + 0.55 * fb)
-		var wa_out: float = 0.98 * (0.45 + 0.55 * fa)
-		var wb_out: float = 0.98 * (0.45 + 0.55 * fb)
-
-		# Velvety Journey burnt-terracotta recessed groove fading smoothly into warm sunlit sand
-		var col_c_a := Color(0.32, 0.14, 0.06, 0.72 * fa)
-		var col_c_b := Color(0.32, 0.14, 0.06, 0.72 * fb)
-		var col_m_a := Color(0.56, 0.27, 0.10, 0.30 * fa)
-		var col_m_b := Color(0.56, 0.27, 0.10, 0.30 * fb)
-		var col_o_a := Color(0.86, 0.56, 0.22, 0.0)
-		var col_o_b := Color(0.86, 0.56, 0.22, 0.0)
-
-		var a_lo: Vector3 = pa - ra * wa_out
-		var a_li: Vector3 = pa - ra * wa_in
-		var a_c: Vector3 = pa
-		var a_ri: Vector3 = pa + ra * wa_in
-		var a_ro: Vector3 = pa + ra * wa_out
-
-		var b_lo: Vector3 = pb - rb * wb_out
-		var b_li: Vector3 = pb - rb * wb_in
-		var b_c: Vector3 = pb
-		var b_ri: Vector3 = pb + rb * wb_in
-		var b_ro: Vector3 = pb + rb * wb_out
-
-		var strips: Array = [
-			[a_lo, col_o_a, a_li, col_m_a, b_lo, col_o_b, b_li, col_m_b],
-			[a_li, col_m_a, a_c, col_c_a, b_li, col_m_b, b_c, col_c_b],
-			[a_c, col_c_a, a_ri, col_m_a, b_c, col_c_b, b_ri, col_m_b],
-			[a_ri, col_m_a, a_ro, col_o_a, b_ri, col_m_b, b_ro, col_o_b],
-		]
-		for st in strips:
-			_sand_trail_mesh.surface_set_color(st[1]); _sand_trail_mesh.surface_add_vertex(st[0])
-			_sand_trail_mesh.surface_set_color(st[5]); _sand_trail_mesh.surface_add_vertex(st[4])
-			_sand_trail_mesh.surface_set_color(st[3]); _sand_trail_mesh.surface_add_vertex(st[2])
-			_sand_trail_mesh.surface_set_color(st[3]); _sand_trail_mesh.surface_add_vertex(st[2])
-			_sand_trail_mesh.surface_set_color(st[5]); _sand_trail_mesh.surface_add_vertex(st[4])
-			_sand_trail_mesh.surface_set_color(st[7]); _sand_trail_mesh.surface_add_vertex(st[6])
+		_sand_trail_mesh.surface_set_uv(Vector2(0.0, age_a)); _sand_trail_mesh.surface_add_vertex(al)
+		_sand_trail_mesh.surface_set_uv(Vector2(0.0, age_b)); _sand_trail_mesh.surface_add_vertex(bl)
+		_sand_trail_mesh.surface_set_uv(Vector2(1.0, age_a)); _sand_trail_mesh.surface_add_vertex(ar)
+		_sand_trail_mesh.surface_set_uv(Vector2(1.0, age_a)); _sand_trail_mesh.surface_add_vertex(ar)
+		_sand_trail_mesh.surface_set_uv(Vector2(0.0, age_b)); _sand_trail_mesh.surface_add_vertex(bl)
+		_sand_trail_mesh.surface_set_uv(Vector2(1.0, age_b)); _sand_trail_mesh.surface_add_vertex(br)
 	if begun:
 		_sand_trail_mesh.surface_end()

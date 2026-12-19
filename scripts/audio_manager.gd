@@ -144,13 +144,29 @@ func _process(dt: float) -> void:
 				bp.play()
 
 func set_biome_music(biome_idx: int) -> void:
+	# 7-biome order: 0=Meadow, 1=Atoll, 2=Desert, 3=Alpine, 4=Coral Lagoon, 5=Sakura Springs, 6=Aqua Glass Metropolis
 	var key: String = "meadow"
-	if biome_idx == 3:
-		key = "alpine"
-	elif biome_idx == 4:
-		key = "desert"
+	var pitch: float = 1.0
+	match biome_idx:
+		0:
+			key = "meadow"; pitch = 1.0
+		1:
+			key = "meadow"; pitch = 1.03
+		2:
+			key = "desert"; pitch = 1.0
+		3:
+			key = "alpine"; pitch = 1.0
+		4:
+			key = "meadow"; pitch = 0.94
+		5:
+			key = "desert"; pitch = 1.06
+		6:
+			key = "alpine"; pitch = 1.07
 	if _bgm_tracks.has(key):
 		_active_bgm_key = key
+		var bp := (_bgm_tracks[key]["player"]) as AudioStreamPlayer
+		if bp != null:
+			bp.pitch_scale = pitch
 
 func get_active_bgm_key() -> String:
 	return _active_bgm_key

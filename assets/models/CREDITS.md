@@ -48,3 +48,18 @@ No butterfly model came with these packs.
 | snow_pine.glb | Pine Trees | Quaternius | https://poly.pizza/m/oYtDty0fR6 | CC0 1.0 Public Domain |
 | ice_crystal.glb | Crystal | iPoly3D | https://poly.pizza/m/WzWPKHFMkL | CC-BY 3.0 — "Crystal" by iPoly3D |
 | beach_umbrella.glb | Red/White Beach Umbrella | S. Paul Michael | https://poly.pizza/m/2li3sdSkmCI | CC-BY 3.0 — "Red/White Beach Umbrella" by S. Paul Michael |
+
+
+## New Biome Props (v0.12.0)
+
+| File | Model | Author | Source | License |
+| --- | --- | --- | --- | --- |
+| coral_reef.glb | Coral Reef Set | MiniPoly | https://poly.pizza/m/74GL45Fvdh | CC0 1.0 Public Domain |
+| seashell.glb | Seashell | Poly by Google | https://poly.pizza/m/5ovn4mnRejL | CC-BY 3.0 — "Seashell" by Poly by Google |
+| nautilus.glb | Nautilus shell | Poly by Google | https://poly.pizza/m/bceVxKNzLaJ | CC-BY 3.0 — "Nautilus shell" by Poly by Google |
+| sakura_tree.glb | Cherry tree | Poly by Google | https://poly.pizza/m/1FSDzk-LRdA | CC-BY 3.0 — "Cherry tree" by Poly by Google |
+| torii_gate.glb | Torii Gate | Quaternius | https://poly.pizza/m/7SyXZ62xR5 | CC0 1.0 Public Domain |
+| stone_lamp.glb | Japanese Stone Lamp | Flopsi | https://poly.pizza/m/5gZfOZIW92k | CC-BY 3.0 — "Japanese Stone Lamp" by Flopsi |
+| water_fountain.glb | Water fountain made in Blocks | The Sabby Life | https://poly.pizza/m/cZoDn3K30Vd | CC-BY 3.0 — "Water fountain made in Blocks" by The Sabby Life |
+| potted_plant.glb | Potted Plant | sirkitree | https://poly.pizza/m/1knpR8NBqdZ | CC-BY 3.0 — "Potted Plant" by sirkitree |
+| floating_city.glb | Floating City | Mikael Ganehag Brorsson | https://poly.pizza/m/cUH5C6XcOhz | CC-BY 3.0 — "Floating City" by Mikael Ganehag Brorsson |

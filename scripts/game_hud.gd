@@ -79,9 +79,11 @@ var _title_level_lbl: Label
 const LEVEL_NAMES: Array[String] = [
 	"AERO MEADOW",
 	"TROPICAL ATOLL",
-	"SUNSET HIGHLANDS",
-	"CRYSTAL ALPINE",
 	"GOLDEN DESERT",
+	"CRYSTAL ALPINE",
+	"SUNLIT CORAL LAGOON",
+	"SAKURA SUNSET SPRINGS",
+	"AQUA GLASS METROPOLIS",
 ]
 var _tex_logo: Texture2D
 var _tex_bubble_orb: Texture2D

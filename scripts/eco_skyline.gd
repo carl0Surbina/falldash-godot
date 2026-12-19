@@ -28,10 +28,12 @@ func _build_horizon_landmarks() -> void:
 	white_mat.albedo_color = Color(0.92, 0.98, 1.0)
 	white_mat.roughness = 0.22
 	white_mat.metallic = 0.08
+	white_mat.disable_fog = true
 
 	var glass_mat := StandardMaterial3D.new()
 	glass_mat.albedo_color = Color(0.28, 0.76, 0.96, 0.86)
 	glass_mat.emission_enabled = true
+	glass_mat.disable_fog = true
 	glass_mat.emission = Color(0.32, 0.78, 0.96)
 	glass_mat.emission_energy_multiplier = 0.18
 	glass_mat.roughness = 0.08
@@ -46,6 +48,7 @@ func _build_horizon_landmarks() -> void:
 	var o_mat := StandardMaterial3D.new()
 	o_mat.albedo_color = Color(0.22, 0.82, 0.96)
 	o_mat.emission_enabled = true
+	o_mat.disable_fog = true
 	o_mat.emission = Color(0.24, 0.76, 0.92)
 	o_mat.emission_energy_multiplier = 0.16
 	o_mat.roughness = 0.10
@@ -160,6 +163,7 @@ func _build_horizon_landmarks() -> void:
 	var cloud_mat := StandardMaterial3D.new()
 	cloud_mat.albedo_color = Color(0.98, 0.99, 1.0, 0.92)
 	cloud_mat.emission_enabled = true
+	cloud_mat.disable_fog = true
 	cloud_mat.emission = Color(0.92, 0.97, 1.0)
 	cloud_mat.emission_energy_multiplier = 0.32
 	cloud_mat.roughness = 0.95
