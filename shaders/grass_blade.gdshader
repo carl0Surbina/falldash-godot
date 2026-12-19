@@ -21,11 +21,7 @@ uniform float trans_d_end = 1930.0;
 uniform vec3 gary_pos = vec3(0.0, -999.0, 0.0);
 uniform vec3 gary_vel = vec3(0.0, 0.0, -20.0);
 uniform float gary_squash = 0.0;
-uniform vec4 trail_0 = vec4(0.0, -999.0, 0.0, 0.0);
-uniform vec4 trail_1 = vec4(0.0, -999.0, 0.0, 0.0);
-uniform vec4 trail_2 = vec4(0.0, -999.0, 0.0, 0.0);
-uniform vec4 trail_3 = vec4(0.0, -999.0, 0.0, 0.0);
-uniform vec4 trail_4 = vec4(0.0, -999.0, 0.0, 0.0);
+uniform vec4 trail_pts[20];
 
 varying float v_height;
 varying float v_dist;
@@ -75,12 +71,12 @@ vec3 calc_trail_push(vec3 wpos, vec4 tr) {
 	vec2 d = wpos.xz - tr.xz;
 	float dist = length(d);
 	float dy = abs(wpos.y - tr.y);
-	float rad = 2.5;
-	if (dist < rad && dy < 2.2) {
-		float f = (1.0 - dist / rad);
-		f = f * f * tr.w;
+	float rad = 4.6;
+	if (dist < rad && dy < 3.6) {
+		float f = 1.0 - smoothstep(0.0, rad, dist);
+		f = pow(f, 1.35) * tr.w;
 		vec2 dir = dist > 0.01 ? (d / dist) : vec2(1.0, 0.0);
-		return vec3(dir.x * f * 0.58, -f * 0.34, dir.y * f * 0.58);
+		return vec3(dir.x * f * 1.48, -f * 1.08, dir.y * f * 1.48);
 	}
 	return vec3(0.0);
 }
@@ -101,29 +97,35 @@ void vertex() {
 	float micro = sin(TIME * 2.8 + wpos.x * 0.45 + wpos.z * 0.35) * 0.07;
 	vec3 push_world = vec3(gust + micro, -v_wind_band * 0.09, gust * 0.52 - micro * 0.3);
 
-	// Direct interactive push/parting & landing flatten around Gary!
+	// Wide, strong interactive push/parting & landing flatten around Gary!
 	vec2 gd = wpos.xz - gary_pos.xz;
 	float gdist = length(gd);
 	float gdy = abs(wpos.y - gary_pos.y);
-	float g_rad = 2.9 + gary_squash * 1.2;
-	if (gdist < g_rad && gdy < 2.6) {
-		float f = 1.0 - gdist / g_rad;
-		f = f * f;
+	float g_rad = 5.0 + gary_squash * 1.6;
+	if (gdist < g_rad && gdy < 3.8) {
+		float f = 1.0 - smoothstep(0.0, g_rad, gdist);
+		f = pow(f, 1.3);
 		vec2 out_dir = gdist > 0.02 ? (gd / gdist) : vec2(0.0, -1.0);
 		vec2 fwd_dir = length(gary_vel.xz) > 0.5 ? normalize(gary_vel.xz) : vec2(0.0, -1.0);
-		vec2 push_dir = normalize(out_dir * 0.72 + fwd_dir * 0.35);
-		float amp = 0.92 + gary_squash * 0.65;
+		vec2 push_dir = normalize(out_dir * 0.76 + fwd_dir * 0.42);
+		float amp = 1.95 + gary_squash * 1.10;
 		push_world.x += push_dir.x * f * amp;
 		push_world.z += push_dir.y * f * amp;
-		push_world.y -= f * (0.44 + gary_squash * 0.24);
+		push_world.y -= f * (1.18 + gary_squash * 0.42);
 	}
 
-	// Trailing wake behind Gary so grass springs back smoothly!
-	push_world += calc_trail_push(wpos, trail_0);
-	push_world += calc_trail_push(wpos, trail_1);
-	push_world += calc_trail_push(wpos, trail_2);
-	push_world += calc_trail_push(wpos, trail_3);
-	push_world += calc_trail_push(wpos, trail_4);
+	// 20-point persistent flattened wake behind Gary so downed grass STAYS down!
+	vec3 best_trail = vec3(0.0);
+	float best_mag = 0.0;
+	for (int ti = 0; ti < 20; ti++) {
+		vec3 tp = calc_trail_push(wpos, trail_pts[ti]);
+		float tm = dot(tp, tp);
+		if (tm > best_mag) {
+			best_mag = tm;
+			best_trail = tp;
+		}
+	}
+	push_world += best_trail;
 
 	// Smooth distance shrink (85m..138m) so distant grass melts seamlessly into the terrain!
 	vec3 cam_pos = (INV_VIEW_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;

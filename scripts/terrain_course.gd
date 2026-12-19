@@ -7,7 +7,7 @@ const COURSE_HALF_WIDTH: float = 36.0
 const CHUNK_LEN: float = 48.0
 const STEP_X: float = 4.5
 const STEP_Z: float = 3.0
-const CELLS_X: int = 64
+const CELLS_X: int = 76
 const CELLS_Z: int = 16
 const POOL_CHUNKS: int = 12
 const GRASS_TUFTS_PER_CHUNK: int = 2700
@@ -24,7 +24,7 @@ const BAND_LEN: float = 240.0
 const ZONE_LEN: float = 3800.0
 const RIVER_SPACING: float = 680.0
 const RIVER_FIRST_D: float = 340.0
-const RIVER_HALF_SPAN_X: float = 88.0
+const RIVER_HALF_SPAN_X: float = 62.0
 const BIOME_COUNT: int = 7
 const DESERT_BIOME_IDX: int = 2
 const ALPINE_BIOME_IDX: int = 3
@@ -105,6 +105,10 @@ var _glb_cactus_meshes: Array[Mesh] = []
 var _glb_ice_crystal_mesh: Mesh
 var _glb_umbrella_scene: PackedScene
 var _glb_coral_reef_scene: PackedScene
+var _glb_coral_meshes: Array[Mesh] = []
+var _glb_palm_canopy_meshes: Array[Mesh] = []
+var _glb_sakura_canopy_mesh: Mesh
+var _last_coral_scales: Array[float] = []
 var _glb_seashell_mesh: Mesh
 var _glb_nautilus_mesh: Mesh
 var _glb_sakura_mesh: Mesh
@@ -540,6 +544,100 @@ func _apply_wet_gloss_material(bm: BaseMaterial3D, add_beads: bool = true) -> vo
 		if bm.albedo_texture == null:
 			bm.uv1_scale = Vector3(3.5, 3.5, 3.5)
 
+func _extract_canopy_only_mesh(src_mesh: Mesh, min_y_frac: float) -> ArrayMesh:
+	if src_mesh == null:
+		return null
+	var full_aabb: AABB = src_mesh.get_aabb()
+	var cut_y: float = full_aabb.position.y + full_aabb.size.y * min_y_frac
+	var out := ArrayMesh.new()
+	var kept_aabb := AABB()
+	var first_v: bool = true
+	var surf_data: Array = []
+	for s in range(src_mesh.get_surface_count()):
+		var arr: Array = src_mesh.surface_get_arrays(s)
+		var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var norms: PackedVector3Array = arr[Mesh.ARRAY_NORMAL] if arr[Mesh.ARRAY_NORMAL] != null else PackedVector3Array()
+		var uvs: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV] if arr[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array()
+		var idxs: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+		var n_verts := PackedVector3Array()
+		var n_norms := PackedVector3Array()
+		var n_uvs := PackedVector2Array()
+		var tri_count: int = (idxs.size() / 3) if idxs.size() > 0 else (verts.size() / 3)
+		for t in range(tri_count):
+			var i0: int = idxs[t * 3] if idxs.size() > 0 else t * 3
+			var i1: int = idxs[t * 3 + 1] if idxs.size() > 0 else t * 3 + 1
+			var i2: int = idxs[t * 3 + 2] if idxs.size() > 0 else t * 3 + 2
+			var v0: Vector3 = verts[i0]
+			var v1: Vector3 = verts[i1]
+			var v2: Vector3 = verts[i2]
+			if (v0.y + v1.y + v2.y) / 3.0 < cut_y:
+				continue
+			for vi in [i0, i1, i2]:
+				var vp: Vector3 = verts[vi]
+				n_verts.append(vp)
+				n_norms.append(norms[vi] if norms.size() > vi else Vector3.UP)
+				if uvs.size() > vi:
+					n_uvs.append(uvs[vi])
+				if first_v:
+					kept_aabb = AABB(vp, Vector3.ZERO)
+					first_v = false
+				else:
+					kept_aabb = kept_aabb.expand(vp)
+		if n_verts.size() >= 3:
+			surf_data.append({"v": n_verts, "n": n_norms, "u": n_uvs, "mat": src_mesh.surface_get_material(s)})
+	if surf_data.is_empty():
+		return null
+	var pivot := Vector3(kept_aabb.position.x + kept_aabb.size.x * 0.5, kept_aabb.position.y, kept_aabb.position.z + kept_aabb.size.z * 0.5)
+	for sd in surf_data:
+		var vs: PackedVector3Array = sd["v"]
+		for k in range(vs.size()):
+			vs[k] = vs[k] - pivot
+		var na: Array = []
+		na.resize(Mesh.ARRAY_MAX)
+		na[Mesh.ARRAY_VERTEX] = vs
+		na[Mesh.ARRAY_NORMAL] = sd["n"]
+		if (sd["u"] as PackedVector2Array).size() == vs.size():
+			na[Mesh.ARRAY_TEX_UV] = sd["u"]
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, na)
+		if sd["mat"] != null:
+			out.surface_set_material(out.get_surface_count() - 1, sd["mat"])
+	return out
+
+func _extract_individual_scene_meshes(path: String) -> Array[Mesh]:
+	var result: Array[Mesh] = []
+	if not ResourceLoader.exists(path):
+		return result
+	var ps := load(path) as PackedScene
+	if ps == null:
+		return result
+	var inst := ps.instantiate()
+	var stack: Array[Node] = [inst]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n is MeshInstance3D and (n as MeshInstance3D).mesh != null:
+			var mi := n as MeshInstance3D
+			var sm: Mesh = _smooth_mesh_normals(mi.mesh)
+			var aabb: AABB = sm.get_aabb()
+			var offset := Vector3(aabb.position.x + aabb.size.x * 0.5, aabb.position.y, aabb.position.z + aabb.size.z * 0.5)
+			var centered := ArrayMesh.new()
+			for s in range(sm.get_surface_count()):
+				var arr: Array = sm.surface_get_arrays(s)
+				var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+				for k in range(vs.size()):
+					vs[k] = vs[k] - offset
+				arr[Mesh.ARRAY_VERTEX] = vs
+				centered.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+				var src_m: Material = mi.get_active_material(s)
+				if src_m is BaseMaterial3D:
+					var bm := (src_m as BaseMaterial3D).duplicate() as BaseMaterial3D
+					_apply_wet_gloss_material(bm, true)
+					centered.surface_set_material(centered.get_surface_count() - 1, bm)
+			result.append(centered)
+		for ch in n.get_children():
+			stack.append(ch)
+	inst.free()
+	return result
+
 func _load_glb_setpiece_mesh(path: String) -> Mesh:
 	if not ResourceLoader.exists(path):
 		push_warning("Missing setpiece GLB: %s" % path)
@@ -607,9 +705,16 @@ func _load_glb_props() -> void:
 	# v0.12.0 New Biome Real CC0/CC-BY GLB Props (Sunlit Coral Lagoon, Sakura Sunset Springs, Aqua Glass Metropolis)
 	if ResourceLoader.exists("res://assets/models/coral_reef.glb"):
 		_glb_coral_reef_scene = load("res://assets/models/coral_reef.glb") as PackedScene
+		_glb_coral_meshes = _extract_individual_scene_meshes("res://assets/models/coral_reef.glb")
 	_glb_seashell_mesh = _load_glb_setpiece_mesh("res://assets/models/seashell.glb")
 	_glb_nautilus_mesh = _load_glb_setpiece_mesh("res://assets/models/nautilus.glb")
 	_glb_sakura_mesh = _load_glb_setpiece_mesh("res://assets/models/sakura_tree.glb")
+	if _glb_sakura_mesh != null:
+		_glb_sakura_canopy_mesh = _extract_canopy_only_mesh(_glb_sakura_mesh, 0.48)
+	for pm in _glb_palm_meshes:
+		var cm: ArrayMesh = _extract_canopy_only_mesh(pm, 0.72)
+		if cm != null:
+			_glb_palm_canopy_meshes.append(cm)
 	_glb_torii_mesh = _load_glb_setpiece_mesh("res://assets/models/torii_gate.glb")
 	_glb_stone_lamp_mesh = _load_glb_setpiece_mesh("res://assets/models/stone_lamp.glb")
 	if ResourceLoader.exists("res://assets/models/water_fountain.glb"):
@@ -742,9 +847,11 @@ func update_grass_interaction(gary_pos: Vector3, gary_vel: Vector3, squash_imp: 
 	_blade_mat.set_shader_parameter("gary_pos", gary_pos)
 	_blade_mat.set_shader_parameter("gary_vel", gary_vel)
 	_blade_mat.set_shader_parameter("gary_squash", squash_imp)
-	for i in range(5):
-		var v: Vector4 = trail[i] if i < trail.size() else Vector4(0.0, -999.0, 0.0, 0.0)
-		_blade_mat.set_shader_parameter("trail_%d" % i, v)
+	var t_arr: Array[Vector4] = []
+	t_arr.resize(20)
+	for i in range(20):
+		t_arr[i] = trail[i] if i < trail.size() else Vector4(0.0, -999.0, 0.0, 0.0)
+	_blade_mat.set_shader_parameter("trail_pts", t_arr)
 
 func update_water_ripples(pos: Vector3, dir_xz: Vector2, skim_intensity: float, ripple_time: float, ripple_amp: float) -> void:
 	if _water_mat:
@@ -918,8 +1025,8 @@ func _base_height_at(x: float, z: float) -> float:
 	var abs_lat: float = absf(lateral_dx)
 	# Wide playable valley (+/-36m) -> gentle scenic flanking hills -> smoothly descending outer terrain wings!
 	var bowl: float = minf(16.0, (lateral_dx * lateral_dx) * 0.0014)
-	var outer_t: float = clampf((abs_lat - 64.0) / 86.0, 0.0, 1.0)
-	var outer_drop: float = -outer_t * outer_t * 30.0
+	var outer_t: float = _quintic(clampf((abs_lat - 54.0) / 112.0, 0.0, 1.0))
+	var outer_drop: float = -outer_t * 74.0
 	var cross_roll: float = sin(x * 0.022 + d * 0.011) * 2.6 + cos(x * 0.015 - d * 0.014) * 1.8
 	var gentle_swell: float = sin(x * 0.015 + d * 0.020 + 1.4) * 1.7
 
@@ -982,18 +1089,19 @@ func height_at(x: float, z: float) -> float:
 		if rn >= 2.35:
 			continue
 
+		var lat_fade: float = 1.0 - _quintic(clampf((absf(x - float(r["cx"])) - 46.0) / 28.0, 0.0, 1.0))
+		if lat_fade <= 0.001:
+			continue
 		var wl: float = float(r["water_level"])
 		if rn < 1.0:
-			# Smooth concave underwater sandy riverbed (zero jagged edges!)
 			var bowl_depth: float = 3.10 * (1.0 - rn * rn)
 			var floor_y: float = wl - bowl_depth
 			var rim_t: float = _quintic((rn - 0.62) / 0.38)
 			var carved_y: float = lerpf(floor_y, wl + 0.06, rim_t)
-			h = minf(h, carved_y)
+			h = lerpf(h, minf(h, carved_y), lat_fade)
 		else:
-			# Wide, silky-smooth golden sandy riverbank apron (rn in 1.0..2.35 -> ~16-20m wide gentle roll!)
 			var t_out: float = (rn - 1.0) / 1.35
-			var blend_out: float = 1.0 - _quintic(t_out)
+			var blend_out: float = (1.0 - _quintic(t_out)) * lat_fade
 			var bank_y: float = wl + 0.06 + _quintic(clampf((rn - 1.0) / 1.05, 0.0, 1.0)) * 3.10
 			h = lerpf(h, bank_y, blend_out)
 
@@ -1626,7 +1734,7 @@ func _spawn_band(band_idx: int, immediate_trees: bool = false) -> void:
 				_spawn_river_mesh(root, r)
 
 	# 2a-v11.3: Colossal, Grand, Sky-High Long Traversal Rail (175-225m long, 18-38m high Haste sky-rail!)
-	if (band_idx % 2) == 0:
+	if band_idx >= 3 and (band_idx % 5) == 3:
 		_spawn_colossal_sky_rail(root, band_idx, d_start, zone_b, b_sky_rails, b_occupied, adj_occupied, clear_zones, rng)
 
 	# 2b-v11.3: Hand-Authored Intentional Flow Sequence Director (with strict anti-overlap registry!)
@@ -1707,7 +1815,7 @@ func _spawn_band(band_idx: int, immediate_trees: bool = false) -> void:
 
 	# 2c. HUGE Frutiger Aero Palm Trees + Biome-Specific Real .glb Props (Desert Cacti, Alpine Ice Crystals, Beach Umbrellas!)
 	if zone_b == 0 or zone_b == 1:
-		_spawn_palms_band(root, d_start, d_end, zone_b, b_lagoons, b_occupied, adj_occupied, rng)
+		_spawn_palms_band(root, d_start, d_end, zone_b, b_lagoons, b_trunks, b_occupied, adj_occupied, rng)
 		_spawn_beach_umbrellas_band(root, d_start, d_end, b_lagoons, b_occupied, adj_occupied, rng)
 	elif is_desert_band:
 		_spawn_desert_cacti_band(root, d_start, d_end, b_trunks, b_occupied, adj_occupied, clear_zones, rng)
@@ -1847,7 +1955,8 @@ func _spawn_river_mesh(parent: Node3D, r: Dictionary) -> void:
 			var floor_y: float = height_at(wx, wz)
 			var depth_m: float = maxf(0.0, wl - floor_y)
 			var vi: int = iz * vx_count + ix
-			verts[vi] = Vector3(wx, wl, wz)
+			var end_t: float = clampf((absf(u * 2.0 - 1.0) - 0.72) / 0.28, 0.0, 1.0)
+			verts[vi] = Vector3(wx, wl - end_t * end_t * 3.8, wz)
 			norms[vi] = Vector3.UP
 			uvs[vi] = Vector2(u, v)
 			colors[vi] = Color(clampf(depth_m / 4.5, 0.0, 1.0), flow_enc, 0.0, 1.0)
@@ -2186,7 +2295,7 @@ func _spawn_root_ramp_tree(parent: Node3D, pos: Vector3, b_rideables: Array[Dict
 	})
 
 
-func _spawn_palms_band(parent: Node3D, d_start: float, d_end: float, zone_b: int, b_lagoons: Array[Dictionary], occupied: Array[Dictionary], adj_occupied: Array[Dictionary], rng: RandomNumberGenerator) -> void:
+func _spawn_palms_band(parent: Node3D, d_start: float, d_end: float, zone_b: int, b_lagoons: Array[Dictionary], b_trunks: Array[Dictionary], occupied: Array[Dictionary], adj_occupied: Array[Dictionary], rng: RandomNumberGenerator) -> void:
 	# Smart spawning via MultiMeshInstance3D:
 	# - Aero Meadow (zone 0): ONLY on sandy riverbanks right beside rivers (NEVER on dry hillcrests!)
 	# - Tropical Atoll (zone 1): riverbanks + sunlit coastal flanks clear of the main downhill racing line!
@@ -2211,6 +2320,13 @@ func _spawn_palms_band(parent: Node3D, d_start: float, d_end: float, zone_b: int
 				var sc: float = rng.randf_range(1.45, 2.05)
 				var yaw: float = rng.randf_range(0.0, TAU)
 				xforms.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(px, py - 0.18, pz)))
+				b_trunks.append({
+					"x": px, "z": pz,
+					"base_y": py - 0.5,
+					"top_y": py + sc * 5.2,
+					"radius": maxf(1.15, sc * 0.58),
+					"kind": "small_palm",
+				})
 
 	# 2. Tropical Atoll coastal corridor palms (zone 1 only!)
 	if zone_b == 1:
@@ -2224,6 +2340,13 @@ func _spawn_palms_band(parent: Node3D, d_start: float, d_end: float, zone_b: int
 					var sc2: float = rng.randf_range(3.40, 4.60)
 					var yaw2: float = rng.randf_range(0.0, TAU)
 					xforms.append(Transform3D(Basis(Vector3.UP, yaw2).scaled(Vector3.ONE * sc2), Vector3(px2, py2 - 0.18, pz2)))
+					b_trunks.append({
+						"x": px2, "z": pz2,
+						"base_y": py2 - 0.5,
+						"top_y": py2 + sc2 * 5.5,
+						"radius": maxf(1.50, sc2 * 0.42),
+						"kind": "palm",
+					})
 			pd0 += 30.0
 
 	if xforms.is_empty():
@@ -2248,8 +2371,8 @@ func _spawn_palms_band(parent: Node3D, d_start: float, d_end: float, zone_b: int
 			mm.set_instance_transform(i, items[i])
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
-		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		mmi.visibility_range_end = 270.0
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.visibility_range_end = 620.0
 		parent.add_child(mmi)
 
 
@@ -3315,15 +3438,20 @@ func _spawn_coral_lagoon_band(parent: Node3D, d_start: float, d_end: float, b_tr
 				continue
 			var py: float = height_at(px, pz)
 			var pick: int = rng.randi() % 3
-			if pick == 0 and _glb_coral_reef_scene != null:
-				var inst := _glb_coral_reef_scene.instantiate() as Node3D
-				var sc: float = rng.randf_range(1.6, 2.3)
-				inst.position = Vector3(px, py - 0.15, pz)
-				inst.rotation = Vector3(0.0, rng.randf_range(0.0, TAU), 0.0)
-				inst.scale = Vector3.ONE * sc
-				_glossify_scene_recursive(inst, 620.0)
-				parent.add_child(inst)
-				b_trunks.append({"x": px, "z": pz, "base_y": py - 0.5, "top_y": py + sc * 1.6, "radius": 3.2, "kind": "coral"})
+			if pick == 0 and not _glb_coral_meshes.is_empty():
+				var cmi := MeshInstance3D.new()
+				cmi.mesh = _glb_coral_meshes[rng.randi() % _glb_coral_meshes.size()]
+				# Dramatically varied individual coral sizes: small accent clusters (2.2x) up to colossal Frutiger Aero hero corals (12.5x)!
+				var size_roll: float = rng.randf()
+				var sc: float = rng.randf_range(2.2, 3.6) if size_roll < 0.35 else (rng.randf_range(4.8, 7.6) if size_roll < 0.72 else rng.randf_range(9.0, 12.8))
+				_last_coral_scales.append(sc)
+				cmi.position = Vector3(px, py - 0.18, pz)
+				cmi.rotation = Vector3(rng.randf_range(-0.14, 0.14), rng.randf_range(0.0, TAU), rng.randf_range(-0.14, 0.14))
+				cmi.scale = Vector3.ONE * sc
+				cmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				cmi.visibility_range_end = 620.0
+				parent.add_child(cmi)
+				b_trunks.append({"x": px, "z": pz, "base_y": py - 0.5, "top_y": py + sc * 0.65, "radius": clampf(sc * 0.32, 1.4, 4.2), "kind": "coral"})
 			elif pick == 1 and _glb_seashell_mesh != null:
 				var sc: float = rng.randf_range(1.25, 1.95)
 				var smi := MeshInstance3D.new()
@@ -3486,7 +3614,8 @@ func _spawn_colossal_sky_rail(parent: Node3D, band_idx: int, d_start: float, zon
 	var rail_len: float = rng.randf_range(200.0, 238.0) if shape_idx == 3 else rng.randf_range(180.0, 218.0)
 	var d_entry: float = maxf(68.0, d_start + 34.0)
 	var d_exit: float = d_entry + rail_len
-	var side_dir: float = -1.0 if ((band_idx / 2) % 2 == 0) else 1.0
+	var side_dir: float = -1.0 if ((band_idx / 5) % 2 == 0) else 1.0
+	var entry_lat: float = side_dir * rng.randf_range(10.0, 24.0)
 	var peak_lift: float = rng.randf_range(26.0, 36.0)
 
 	var segs: int = 48
@@ -3523,10 +3652,12 @@ func _spawn_colossal_sky_rail(parent: Node3D, band_idx: int, d_start: float, zon
 				lat_arc = side_dir * sin(t * PI) * 25.0
 				arch = pow(sin(t * PI * 0.76), 0.88) * (peak_lift + 4.0) + t * 8.5
 
-		var wx: float = center_x(di) + lat_arc
+		var wx: float = center_x(di) + entry_lat * (1.0 - t * 0.45) + lat_arc
 		var wz: float = -di
 		var gy: float = height_at(wx, wz)
-		var wy: float = gy + 1.6 + arch
+		# Anchor start deep inside hillside (gy - 3.2m) and sweep smoothly UP out of the ground!
+		var root_embed: float = lerpf(-3.2, 1.6, smoothstep(0.0, 0.08, t))
+		var wy: float = gy + root_embed + arch * smoothstep(0.0, 0.06, t)
 		if (wy - gy) > max_above_ground:
 			max_above_ground = wy - gy
 		pts[i] = Vector3(wx, wy, wz)
@@ -3633,11 +3764,11 @@ func _spawn_colossal_sky_rail(parent: Node3D, band_idx: int, d_start: float, zon
 		cmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		cmi.visibility_range_end = 680.0
 		parent.add_child(cmi)
-	elif is_sakura and _glb_sakura_mesh != null:
+	elif is_sakura and _glb_sakura_canopy_mesh != null:
 		var smi := MeshInstance3D.new()
-		smi.mesh = _glb_sakura_mesh
-		smi.position = tip_pos + Vector3(0.0, -8.5, 2.0)
-		smi.scale = Vector3.ONE * 1.65
+		smi.mesh = _glb_sakura_canopy_mesh
+		smi.position = tip_pos + Vector3(0.0, -1.2, 0.0)
+		smi.scale = Vector3.ONE * 1.55
 		smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		smi.visibility_range_end = 680.0
 		parent.add_child(smi)
@@ -3658,12 +3789,12 @@ func _spawn_colossal_sky_rail(parent: Node3D, band_idx: int, d_start: float, zon
 		orb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		orb.visibility_range_end = 680.0
 		parent.add_child(orb)
-	elif not _glb_palm_meshes.is_empty():
+	elif not _glb_palm_canopy_meshes.is_empty():
 		var crown_mi := MeshInstance3D.new()
-		crown_mi.mesh = _glb_palm_meshes[band_idx % _glb_palm_meshes.size()]
-		crown_mi.position = tip_pos + Vector3(0.0, -34.0, 4.0)
-		crown_mi.rotation = Vector3(deg_to_rad(-14.0), rng.randf_range(0.0, TAU), 0.0)
-		crown_mi.scale = Vector3.ONE * 8.4
+		crown_mi.mesh = _glb_palm_canopy_meshes[band_idx % _glb_palm_canopy_meshes.size()]
+		crown_mi.position = tip_pos + Vector3(0.0, -0.6, 0.0)
+		crown_mi.rotation = Vector3(deg_to_rad(-12.0), rng.randf_range(0.0, TAU), 0.0)
+		crown_mi.scale = Vector3.ONE * 5.8
 		crown_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		crown_mi.visibility_range_end = 680.0
 		parent.add_child(crown_mi)

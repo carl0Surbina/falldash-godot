@@ -7,7 +7,7 @@ const SLAM_DOWN_V: float = -88.0
 const SLAM_INITIAL_KICK: float = -34.0
 const DASH_BOOST: float = 11.5
 const DASH_COOLDOWN: float = 2.5
-const STEER_MAX_LAT: float = 46.0
+const STEER_MAX_LAT: float = 33.0
 const GROUND_FRICTION: float = 0.036
 const AIR_DRAG: float = 0.005
 const MIN_SPEED: float = 14.0
@@ -224,6 +224,8 @@ var _slamming: bool = false
 var _prev_slam: bool = false
 var _was_slamming_air: bool = false
 var _alignment_score: float = 0.0
+var _land_sfx_cd: float = 0.0
+var _last_trail_pos: Vector3 = Vector3(0.0, -999.0, 0.0)
 var _sakura_petals: CPUParticles3D
 var _lagoon_bubbles: CPUParticles3D
 var _in_water: bool = false
@@ -314,8 +316,8 @@ func _setup_environment() -> void:
 	env.fog_mode = Environment.FOG_MODE_DEPTH
 	env.fog_light_color = Color(0.58, 0.88, 1.0)
 	env.fog_light_energy = 1.0
-	env.fog_depth_begin = 195.0
-	env.fog_depth_end = 590.0
+	env.fog_depth_begin = 165.0
+	env.fog_depth_end = 540.0
 	env.fog_sky_affect = 0.0
 
 	# Lightweight player-following biome ambiance emitters (CPUParticles3D for 60 FPS mobile!)
@@ -473,7 +475,7 @@ func _update_biome_atmosphere(player_d: float) -> String:
 		_sky_mat.set_shader_parameter("horizon_color", (b_a["sky_horizon"] as Color).lerp(b_b["sky_horizon"], st))
 		_sky_mat.set_shader_parameter("ground_bounce", (b_a["sky_ground"] as Color).lerp(b_b["sky_ground"], st))
 	if _env:
-		_env.fog_light_color = (b_a["fog"] as Color).lerp(b_b["fog"], st)
+		_env.fog_light_color = (b_a["sky_horizon"] as Color).lerp(b_b["sky_horizon"], st)
 	if _sun:
 		_sun.light_color = (b_a["sun"] as Color).lerp(b_b["sun"], st)
 
@@ -730,7 +732,7 @@ func _on_perk_selected(perk_id: String) -> void:
 		_max_hp = new_max
 		_hp = mini(_max_hp, _hp + 1)
 		hud.update_hearts(_hp, _max_hp)
-	audio.play_ui_bubble_pop()
+	audio.play_bubble_pop()
 	audio.set_bgm_ducked(false)
 	hud.set_abilities(bool(_stats["has_jump"]), bool(_stats["has_dash"]))
 	hud.show_gameplay()
@@ -867,15 +869,16 @@ func _update_gameplay(dt: float) -> void:
 	course.update_chunks(_pos.z)
 	# Interactive swaying grass wake + landing squash + glossy grass dew drops!
 	_grass_squash = maxf(0.0, _grass_squash - dt * 2.8)
-	_trail_acc += dt
-	if _grounded and not _in_water and _trail_acc >= 0.055:
-		_trail_acc = 0.0
-		_grass_trail.push_front(Vector4(_pos.x, _pos.y, _pos.z, 1.0))
-		if _grass_trail.size() > 5:
-			_grass_trail.resize(5)
+	if _grounded and not _in_water:
+		if _grass_trail.is_empty() or _last_trail_pos.distance_squared_to(_pos) >= 1.35 * 1.35:
+			_last_trail_pos = _pos
+			_grass_trail.push_front(Vector4(_pos.x, _pos.y, _pos.z, 1.0))
+			if _grass_trail.size() > 20:
+				_grass_trail.resize(20)
 	for ti in range(_grass_trail.size()):
 		var tv: Vector4 = _grass_trail[ti]
-		tv.w = maxf(0.0, tv.w - dt * 2.2)
+		# Stay flattened down for ~4.5 seconds behind Gary before slowly recovering!
+		tv.w = maxf(0.0, tv.w - dt * 0.14)
 		_grass_trail[ti] = tv
 	course.update_grass_interaction(_pos, _vel, _grass_squash, _grass_trail)
 	if not _in_water or _on_frozen_ice:
@@ -996,6 +999,8 @@ func _handle_river_dissolve() -> void:
 func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool, dash_pressed: bool, lip_boost_pressed: bool = false) -> void:
 	if _dash_cd > 0.0:
 		_dash_cd = maxf(0.0, _dash_cd - dt)
+	if _land_sfx_cd > 0.0:
+		_land_sfx_cd = maxf(0.0, _land_sfx_cd - dt)
 	if _lip_boost_window > 0.0:
 		_lip_boost_window = maxf(0.0, _lip_boost_window - dt)
 
@@ -1098,7 +1103,7 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 			return
 
 	var target_lat: float = steer * STEER_MAX_LAT
-	var lat_rate: float = 16.5 if _grounded else 11.5
+	var lat_rate: float = 12.5 if _grounded else 8.8
 	_lat_vel = lerpf(_lat_vel, target_lat, minf(1.0, dt * lat_rate))
 	_vel.x = _lat_vel
 
@@ -1110,7 +1115,7 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 		_was_slamming_air = false
 		_air_dashes_left = int(_stats["air_dashes"])
 
-		if jump_pressed and bool(_stats["has_jump"]):
+		if not slam_held and jump_pressed and bool(_stats["has_jump"]):
 			_grounded = false
 			_in_water = false
 			_vel.y = JUMP_V * float(_stats["jump_power"])
@@ -1196,7 +1201,7 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 
 		var d_now: float = -_pos.z
 		var k_s: float = (course.surface_slope_at(_pos.x, -(d_now + 1.5)) - course.surface_slope_at(_pos.x, -(d_now - 1.5))) / 3.0
-		if not _in_water and _speed > 15.0 and -k_s * _speed * _speed > GRAVITY * 0.60:
+		if not slam_held and not _in_water and _speed > 15.0 and -k_s * _speed * _speed > GRAVITY * 0.60:
 			_grounded = false
 			var ramp_lift: float = minf(slope * 4.8, 5.6) if slope > 0.08 else 0.0
 			_vel.y = clampf(slope * _speed * 1.12 + ramp_lift, -3.0, MAX_CREST_LAUNCH_VY)
@@ -1204,7 +1209,7 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 			return
 
 		var g_surf_y: float = course.surface_height_at(_pos.x, _pos.z)
-		var r_hit: Dictionary = course.get_rideable_surface(_pos.x, g_surf_y + 0.5, _pos.z)
+		var r_hit: Dictionary = {} if slam_held else course.get_rideable_surface(_pos.x, g_surf_y + 0.5, _pos.z)
 		if not r_hit.is_empty() and (bool(r_hit.get("is_ramp", false)) or bool(r_hit.get("is_dome", false)) or bool(r_hit.get("is_bouncy", false))):
 			_apply_rideable_launch(r_hit)
 			return
@@ -1226,8 +1231,17 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 		elif _coyote_timer > 0.0:
 			_coyote_timer = maxf(0.0, _coyote_timer - dt)
 
+		var pre_gy: float = course.surface_height_at(_pos.x, _pos.z)
 		if slam_held:
-			if not _prev_slam:
+			if (_pos.y - pre_gy) <= 1.6 and _vel.y <= 2.0 and _air_time < 0.14:
+				# Already right on the slope while holding DROP -> stay cleanly glued without sound glitch!
+				_pos.y = pre_gy
+				_grounded = true
+				_slamming = false
+				_prev_slam = true
+				_vel.y = clampf(course.surface_slope_at(_pos.x, _pos.z) * _speed, -12.0, 0.0)
+				return
+			if not _prev_slam and _air_time >= 0.10 and (_pos.y - pre_gy) > 1.8:
 				_vel.y = minf(_vel.y - 26.0, SLAM_INITIAL_KICK)
 				audio.play_dive()
 			_slamming = true
@@ -1273,7 +1287,8 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 			var g_dir := Vector2(1.0, slope).normalized()
 			var angle_deg: float = rad_to_deg(acos(clampf(v_dir.dot(g_dir), -1.0, 1.0)))
 
-			if _air_time >= 0.20 and slope < -0.04 and (angle_deg < PERFECT_ANGLE_DEG or (_was_slamming_air and slope < -0.07)):
+			if _air_time >= 0.18 and impact >= 8.0 and _land_sfx_cd <= 0.0 and slope < -0.04 and (angle_deg < PERFECT_ANGLE_DEG or (_was_slamming_air and slope < -0.07)):
+				_land_sfx_cd = 0.22
 				# PERFECT: convert downward dive velocity directly into a sustained forward speed surge!
 				var raw_boost: float = (12.5 + impact * 0.62) * float(_stats["landing_boost"])
 				var eff_boost: float = raw_boost / (1.0 + maxf(0.0, _speed - 62.0) * 0.045)
@@ -1290,7 +1305,8 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 					hud.show_toast("NOVA HYDRO BOOST!")
 				else:
 					hud.show_toast("PERFECT!")
-			elif _air_time >= 0.16:
+			elif _air_time >= 0.18 and impact >= 8.0 and _land_sfx_cd <= 0.0:
+				_land_sfx_cd = 0.22
 				if angle_deg < GOOD_ANGLE_DEG and slope <= 0.04:
 					# GOOD: preserves current speed cleanly
 					_cam_shake = clampf(0.10 + impact * 0.005, 0.08, 0.26)

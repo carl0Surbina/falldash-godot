@@ -289,6 +289,9 @@ func play_ice_sparkle() -> void:
 func play_bubble_pop() -> void:
 	play_sfx("ui_bubble_pop", -3.0, 0.96, 1.08)
 
+func play_ui_bubble_pop() -> void:
+	play_bubble_pop()
+
 func play_crash_bubble_pop() -> void:
 	# Crisp, punchy soap-bubble POP + lively fish-ejection whoosh (zero heavy water splatter!)
 	play_sfx("ui_bubble_pop", 0.5, 1.12, 1.24)
