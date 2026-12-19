@@ -34,14 +34,16 @@ const BIOME_TRANS_HALF: float = 130.0
 const BIOMES: Array[Dictionary] = [
 	{
 		"name": "AERO MEADOW",
-		"grass_crest": Color(0.46, 0.76, 0.14),
-		"grass_mid": Color(0.18, 0.56, 0.14),
-		"grass_deep": Color(0.07, 0.34, 0.16),
-		"blade_root": Color(0.08, 0.36, 0.14),
-		"blade_mid": Color(0.20, 0.58, 0.15),
-		"blade_tip": Color(0.54, 0.82, 0.18),
-		"sand_dry": Color(0.76, 0.64, 0.42),
-		"sand_wet": Color(0.62, 0.50, 0.30),
+		"grass_crest": Color(0.28, 0.52, 0.17),
+		"grass_mid": Color(0.16, 0.42, 0.15),
+		"grass_deep": Color(0.09, 0.29, 0.14),
+		"blade_root": Color(0.24, 0.54, 0.20),
+		"blade_mid": Color(0.36, 0.64, 0.23),
+		"blade_tip": Color(0.42, 0.66, 0.22),
+		"wind_band": Color(0.64, 0.84, 0.44),
+		"frozen_rivers": false,
+		"sand_dry": Color(0.76, 0.66, 0.46),
+		"sand_wet": Color(0.56, 0.46, 0.30),
 		"water_shallow": Color(0.12, 0.88, 0.84),
 		"water_mid": Color(0.04, 0.60, 0.86),
 		"water_deep": Color(0.02, 0.25, 0.60),
@@ -54,13 +56,15 @@ const BIOMES: Array[Dictionary] = [
 	},
 	{
 		"name": "TROPICAL ATOLL",
-		"grass_crest": Color(0.44, 0.82, 0.26),
-		"grass_mid": Color(0.12, 0.62, 0.32),
-		"grass_deep": Color(0.04, 0.38, 0.28),
-		"blade_root": Color(0.05, 0.40, 0.28),
-		"blade_mid": Color(0.14, 0.64, 0.32),
-		"blade_tip": Color(0.48, 0.86, 0.28),
-		"sand_dry": Color(0.78, 0.71, 0.54),
+		"grass_crest": Color(0.32, 0.70, 0.24),
+		"grass_mid": Color(0.12, 0.54, 0.28),
+		"grass_deep": Color(0.05, 0.34, 0.24),
+		"blade_root": Color(0.10, 0.46, 0.26),
+		"blade_mid": Color(0.18, 0.62, 0.30),
+		"blade_tip": Color(0.42, 0.82, 0.32),
+		"wind_band": Color(0.76, 0.99, 0.94),
+		"frozen_rivers": false,
+		"sand_dry": Color(0.80, 0.73, 0.56),
 		"sand_wet": Color(0.56, 0.49, 0.34),
 		"water_shallow": Color(0.14, 0.96, 0.86),
 		"water_mid": Color(0.04, 0.74, 0.90),
@@ -74,14 +78,16 @@ const BIOMES: Array[Dictionary] = [
 	},
 	{
 		"name": "SUNSET HIGHLANDS",
-		"grass_crest": Color(0.62, 0.43, 0.16),
-		"grass_mid": Color(0.32, 0.38, 0.16),
-		"grass_deep": Color(0.20, 0.30, 0.24),
-		"blade_root": Color(0.22, 0.32, 0.22),
-		"blade_mid": Color(0.34, 0.40, 0.16),
-		"blade_tip": Color(0.68, 0.48, 0.18),
-		"sand_dry": Color(0.92, 0.70, 0.56),
-		"sand_wet": Color(0.64, 0.44, 0.36),
+		"grass_crest": Color(0.58, 0.42, 0.16),
+		"grass_mid": Color(0.32, 0.36, 0.16),
+		"grass_deep": Color(0.18, 0.28, 0.20),
+		"blade_root": Color(0.26, 0.32, 0.18),
+		"blade_mid": Color(0.38, 0.40, 0.17),
+		"blade_tip": Color(0.68, 0.50, 0.20),
+		"wind_band": Color(1.0, 0.86, 0.44),
+		"frozen_rivers": false,
+		"sand_dry": Color(0.88, 0.68, 0.54),
+		"sand_wet": Color(0.62, 0.44, 0.36),
 		"water_shallow": Color(0.36, 0.66, 0.86),
 		"water_mid": Color(0.14, 0.34, 0.72),
 		"water_deep": Color(0.08, 0.14, 0.42),
@@ -90,27 +96,29 @@ const BIOMES: Array[Dictionary] = [
 		"sky_horizon": Color(1.0, 0.82, 0.60),
 		"sky_ground": Color(0.76, 0.50, 0.48),
 		"fog": Color(0.96, 0.76, 0.60),
-		"sun": Color(1.0, 0.84, 0.62),
+		"sun": Color(1.0, 0.86, 0.66),
 	},
 	{
 		"name": "CRYSTAL ALPINE",
-		"grass_crest": Color(0.78, 0.94, 0.88),
-		"grass_mid": Color(0.26, 0.68, 0.54),
-		"grass_deep": Color(0.10, 0.42, 0.42),
-		"blade_root": Color(0.10, 0.44, 0.42),
-		"blade_mid": Color(0.28, 0.70, 0.56),
-		"blade_tip": Color(0.82, 0.96, 0.92),
-		"sand_dry": Color(0.84, 0.91, 0.96),
-		"sand_wet": Color(0.54, 0.68, 0.80),
-		"water_shallow": Color(0.46, 0.94, 1.0),
-		"water_mid": Color(0.14, 0.68, 0.96),
-		"water_deep": Color(0.06, 0.30, 0.74),
-		"sky_zenith": Color(0.06, 0.30, 0.82),
-		"sky_mid": Color(0.34, 0.72, 0.98),
-		"sky_horizon": Color(0.82, 0.96, 1.0),
-		"sky_ground": Color(0.44, 0.78, 0.94),
-		"fog": Color(0.76, 0.93, 1.0),
-		"sun": Color(0.94, 0.98, 1.0),
+		"grass_crest": Color(0.68, 0.80, 0.91),
+		"grass_mid": Color(0.48, 0.66, 0.83),
+		"grass_deep": Color(0.30, 0.50, 0.72),
+		"blade_root": Color(0.56, 0.76, 0.82),
+		"blade_mid": Color(0.62, 0.82, 0.85),
+		"blade_tip": Color(0.56, 0.78, 0.78),
+		"wind_band": Color(0.78, 0.88, 0.96),
+		"frozen_rivers": true,
+		"sand_dry": Color(0.88, 0.94, 0.99),
+		"sand_wet": Color(0.64, 0.78, 0.90),
+		"water_shallow": Color(0.68, 0.94, 1.0),
+		"water_mid": Color(0.36, 0.76, 0.96),
+		"water_deep": Color(0.18, 0.48, 0.84),
+		"sky_zenith": Color(0.08, 0.34, 0.84),
+		"sky_mid": Color(0.36, 0.74, 0.98),
+		"sky_horizon": Color(0.84, 0.96, 1.0),
+		"sky_ground": Color(0.56, 0.82, 0.96),
+		"fog": Color(0.78, 0.94, 1.0),
+		"sun": Color(0.95, 0.98, 1.0),
 	},
 ]
 
@@ -122,6 +130,9 @@ var _coins: int = 0
 var _max_hp: int = BASE__max_hp
 var _hp: int = BASE__max_hp
 var _selected_fish: String = "gary"
+var _prism_shields: int = 0
+var _tutorial_seen: bool = false
+var _fov_kick: float = 0.0
 var _crash_timer: float = 0.0
 var _grass_squash: float = 0.0
 var _grass_trail: Array[Vector4] = []
@@ -142,6 +153,13 @@ var _dissolve_pct: float = 0.0
 var _fast_skimming: bool = false
 var _river_toast_shown: bool = false
 var _dissolve_warn_shown: bool = false
+var _was_in_water: bool = false
+var _on_frozen_ice: bool = false
+var _ice_toast_shown: bool = false
+var _water_ripple_t: float = 0.0
+var _water_ripple_amp: float = 0.0
+var _skim_intensity: float = 0.0
+var _water_ripple_pos: Vector3 = Vector3(0.0, -999.0, 0.0)
 var _cam_dist: float = 12.2
 var _air_time: float = 0.0
 var _coyote_timer: float = 0.0
@@ -197,7 +215,7 @@ func _setup_environment() -> void:
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 0.96
+	env.tonemap_exposure = 0.90
 	# gl_compatibility (GLES3) does not support Environment glow; keep colors bright via exposure instead.
 	env.glow_enabled = false
 	env.glow_intensity = 0.40
@@ -221,7 +239,7 @@ func _setup_environment() -> void:
 	_sun = DirectionalLight3D.new()
 	var sun := _sun
 	sun.light_color = Color(1.0, 0.99, 0.93)
-	sun.light_energy = 0.96
+	sun.light_energy = 0.88
 	sun.shadow_enabled = true
 	sun.shadow_blur = 1.0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
@@ -256,6 +274,11 @@ func _setup_nodes() -> void:
 	hud.restart_pressed.connect(_start_new_run)
 	hud.perk_selected.connect(_on_perk_selected)
 	hud.music_toggled.connect(func(on: bool) -> void: audio.set_music_enabled(on))
+	hud.tilt_sensitivity_changed.connect(func(_v: float) -> void: _save_settings())
+	hud.tutorial_dismissed.connect(func() -> void:
+		_tutorial_seen = true
+		_save_settings()
+	)
 	hud.fish_selected.connect(_on_fish_selected)
 	hud.switch_fish_pressed.connect(_on_switch_fish_pressed)
 	_load_fish_pref()
@@ -335,7 +358,13 @@ func _setup_preview_shot(mode: String) -> void:
 		# the graceful velocity-aligned teardrop tail streaming behind (+Z) AND the vivid tangerine goldfish inside!
 		_pos.x = px - 1.5
 		_pos.z = pz + prz * 0.35
-		_pos.y = course.surface_height_at(_pos.x, _pos.z) + 0.85
+		var surf_y: float = course.surface_height_at(_pos.x, _pos.z)
+		if _in_water and not _on_frozen_ice:
+			if _fast_skimming:
+				surf_y += 0.02 + sin(_water_ripple_t * 14.0) * 0.03
+			else:
+				surf_y += -0.18 + sin(_water_ripple_t * 5.2) * 0.06
+		_pos.y = surf_y + 0.85
 		_vel = Vector3(0.0, -3.0, -34.0)
 		_speed = 34.0
 		_grounded = false
@@ -402,13 +431,22 @@ func _load_fish_pref() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(SETTINGS_PATH) == OK:
 		_selected_fish = str(cfg.get_value("player", "fish_id", "gary"))
+		_tutorial_seen = bool(cfg.get_value("player", "tutorial_seen", false))
+		if hud:
+			hud.set_tilt_sensitivity(float(cfg.get_value("player", "tilt_sensitivity", 1.15)))
+
+func _save_settings() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("player", "fish_id", _selected_fish)
+	cfg.set_value("player", "tutorial_seen", _tutorial_seen)
+	if hud:
+		cfg.set_value("player", "tilt_sensitivity", hud.tilt_sensitivity)
+	cfg.save(SETTINGS_PATH)
 
 func _on_fish_selected(fish_id: String) -> void:
 	_selected_fish = fish_id
 	droplet.set_fish_type(fish_id)
-	var cfg := ConfigFile.new()
-	cfg.set_value("player", "fish_id", fish_id)
-	cfg.save(SETTINGS_PATH)
+	_save_settings()
 
 func _on_switch_fish_pressed() -> void:
 	droplet.reset_from_crash()
@@ -422,6 +460,11 @@ func _start_new_run() -> void:
 	_coins = 0
 	_max_hp = BASE__max_hp
 	_hp = BASE__max_hp
+	_prism_shields = 0
+	_fov_kick = 0.0
+	hud.calibrate_tilt()
+	if not _tutorial_seen and _screenshot_path == "":
+		hud.show_tutorial()
 	_invuln_timer = 0.0
 	_crash_timer = 0.0
 	_grass_squash = 0.0
@@ -488,6 +531,7 @@ func _on_resume() -> void:
 func _on_perk_selected(perk_id: String) -> void:
 	# ZERO-RESET endless continuation: apply perk and resume at EXACT _pos, _vel, and _speed!
 	Perks.apply_perk(_stats, _owned_perks, perk_id)
+	_prism_shields = maxi(_prism_shields, int(_stats.get("prism_shield_max", 0)))
 	var new_max: int = int(_stats.get("max_hearts", BASE__max_hp))
 	if new_max > _max_hp:
 		_max_hp = new_max
@@ -621,6 +665,13 @@ func _update_gameplay(dt: float) -> void:
 		tv.w = maxf(0.0, tv.w - dt * 2.2)
 		_grass_trail[ti] = tv
 	course.update_grass_interaction(_pos, _vel, _grass_squash, _grass_trail)
+	if not _in_water or _on_frozen_ice:
+		_water_ripple_t += dt
+		_water_ripple_amp = maxf(0.0, _water_ripple_amp - dt * 0.85)
+		_skim_intensity = maxf(0.0, _skim_intensity - dt * 3.2)
+	var w_dir := Vector2(_vel.x, _vel.z)
+	w_dir = Vector2(0.0, -1.0) if w_dir.length_squared() < 0.01 else w_dir.normalized()
+	course.update_water_ripples(_water_ripple_pos, w_dir, _skim_intensity, _water_ripple_t, _water_ripple_amp)
 	course.spawn_and_update_dew(dt, _pos, _grounded, _in_water, _speed)
 	skyline.update_skyline(dt, _pos, course.center_x(-_pos.z))
 	var gy: float = course.surface_height_at(_pos.x, _pos.z)
@@ -654,6 +705,7 @@ func _update_gameplay(dt: float) -> void:
 		_next_gate_d += TerrainCourse.ZONE_LEN
 		_stage_num += 1
 		# Zone Milestone Heal: restore +1 heart if below max_hearts!
+		_prism_shields = int(_stats.get("prism_shield_max", 0))
 		if _hp < _max_hp:
 			_hp = mini(_max_hp, _hp + 1)
 			hud.update_hearts(_hp, _max_hp)
@@ -666,6 +718,13 @@ func _update_gameplay(dt: float) -> void:
 		hud.show_perks(_stage_num - 1, choices, _coins)
 
 func _handle_tree_collision(tree: Dictionary) -> void:
+	if _prism_shields > 0:
+		_prism_shields -= 1
+		_invuln_timer = 1.6
+		droplet.trigger_boost_flash()
+		audio.play_bounce()
+		hud.show_toast("PRISM SHIELD!")
+		return
 	_hp = maxi(0, _hp - 1)
 	_invuln_timer = 1.5
 	hud.update_hearts(_hp, _max_hp)
@@ -718,7 +777,8 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 		if _grounded or _air_dashes_left > 0:
 			if not _grounded:
 				_air_dashes_left -= 1
-			_dash_cd = DASH_COOLDOWN
+			_dash_cd = DASH_COOLDOWN * float(_stats.get("dash_cd_mult", 1.0))
+			_fov_kick = minf(9.0, _fov_kick + 4.5)
 			_speed += DASH_BOOST * float(_stats["dash_power"])
 			_vel.z = -_speed
 			if not _grounded:
@@ -746,12 +806,35 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 			audio.play_bounce()
 			return
 
+		var cur_zone_i: int = int(floor(maxf(0.0, -_pos.z) / TerrainCourse.ZONE_LEN)) % BIOMES.size()
+		var is_frozen_biome: bool = bool(BIOMES[cur_zone_i].get("frozen_rivers", false))
 		_in_water = course.is_in_water(_pos.x, _pos.y, _pos.z)
-		if _in_water:
+		_on_frozen_ice = _in_water and is_frozen_biome
+
+		if _on_frozen_ice:
+			# Crystal Alpine frozen river: NEVER dissolves Gary! Super low-friction crystalline ice glide!
+			_fast_skimming = false
+			_dissolve_warn_shown = false
+			_dissolve_pct = maxf(0.0, _dissolve_pct - dt * 3.0)
+			if not _ice_toast_shown:
+				_ice_toast_shown = true
+				droplet.trigger_ice_sparkle()
+				audio.play_ice_sparkle()
+				hud.show_toast("ICE GLIDE!")
+		elif _in_water:
+			_ice_toast_shown = false
+			# Live dynamic 3D water ripples radiating around Gary!
+			_water_ripple_pos = _pos
+			_water_ripple_t += dt
+			_water_ripple_amp = lerpf(_water_ripple_amp, 1.0, minf(1.0, dt * 10.0))
+			if not _was_in_water:
+				droplet.trigger_water_splash(clampf(_speed / 36.0, 0.65, 1.35))
+				audio.play_water_splash(clampf(_speed / 36.0, 0.65, 1.35))
 			var kmh_now: float = _speed * 3.6
 			if kmh_now >= SKIM_MIN_SPEED_KMH:
-				# Fast crossing (>= 120 km/h): clean hydroplane skim with twin side wake waves & zero dissolve!
+				# Fast crossing (>= 120 km/h): hydrodynamic hydroplane lift, twin side wakes & rhythmic wave micro-skip!
 				_fast_skimming = true
+				_skim_intensity = lerpf(_skim_intensity, 1.0, minf(1.0, dt * 18.0))
 				_dissolve_warn_shown = false
 				_dissolve_pct = maxf(0.0, _dissolve_pct - dt * 2.4)
 				if not _river_toast_shown:
@@ -759,7 +842,7 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 					audio.play_skim()
 					hud.show_toast("HYDRO SKIM!")
 			else:
-				# Slow crossing (< 120 km/h): Gary's droplet gradually dissolves into the river!
+				# Slow crossing (< 120 km/h): buoyant wading sink & bob while dissolving!
 				_fast_skimming = false
 				if not _dissolve_warn_shown:
 					_dissolve_warn_shown = true
@@ -771,16 +854,22 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 					_handle_river_dissolve()
 					return
 		else:
+			if _was_in_water and not is_frozen_biome:
+				droplet.trigger_water_splash(0.75)
+				audio.play_water_splash(0.75)
 			_fast_skimming = false
 			_river_toast_shown = false
+			_ice_toast_shown = false
 			_dissolve_warn_shown = false
 			_water_skim_timer = 0.0
 			_dissolve_pct = maxf(0.0, _dissolve_pct - dt * 2.6)
+		_was_in_water = _in_water
 
 		var slope: float = course.surface_slope_at(_pos.x, _pos.z)
 		var accel_down: float = -GRAVITY * slope * 1.12
-		var base_push: float = 4.2 * float(_stats["accel"]) if _speed < 24.0 else 0.0
-		var fric_rate: float = GROUND_FRICTION * (0.20 if _fast_skimming else (0.75 if _in_water else 1.0))
+		var skim_mult: float = float(_stats.get("skim_speed", 1.0))
+		var base_push: float = (7.0 * skim_mult if _on_frozen_ice else (4.2 * float(_stats["accel"]) * (skim_mult if _fast_skimming else 1.0))) if (_speed < 24.0 or _on_frozen_ice or _fast_skimming) else 0.0
+		var fric_rate: float = GROUND_FRICTION * (0.08 if _on_frozen_ice else (0.18 if _fast_skimming else (0.75 if _in_water else 1.0)))
 		_speed += (accel_down + base_push - _speed * fric_rate) * dt
 
 		var max_spd: float = float(_stats["top_speed"])
@@ -801,7 +890,21 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 			_vel.y = clampf(slope * _speed + ramp_lift, -4.0, MAX_CREST_LAUNCH_VY)
 			return
 
-		_pos.y = course.surface_height_at(_pos.x, _pos.z)
+		var g_surf_y: float = course.surface_height_at(_pos.x, _pos.z)
+		var r_hit: Dictionary = course.get_rideable_surface(_pos.x, g_surf_y + 0.5, _pos.z)
+		if not r_hit.is_empty() and bool(r_hit.get("is_ramp", false)):
+			var r_mult: float = float(_stats.get("ramp_boost", 1.0))
+			_grounded = false
+			_pos.y = float(r_hit["top_y"]) + 0.30
+			_vel.y = minf(22.0, float(r_hit["launch_vy"]) * r_mult)
+			_speed = minf(float(_stats["top_speed"]) * 1.24, _speed + float(r_hit["launch_boost"]) * r_mult)
+			_air_time = 0.06
+			_fov_kick = minf(10.0, _fov_kick + 5.0)
+			droplet.trigger_boost_flash()
+			audio.play_bounce()
+			hud.show_toast("ROOT LAUNCH!" if str(r_hit.get("kind", "")) == "root_ramp" else "RAMP LAUNCH!")
+			return
+		_pos.y = g_surf_y
 		_vel.y = clampf(slope * _speed, -12.0, MAX_CREST_LAUNCH_VY)
 	else:
 		_air_time += dt
@@ -861,16 +964,35 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 			var slope: float = course.surface_slope_at(_pos.x, _pos.z)
 			var impact: float = absf(_vel.y)
 			_grass_squash = clampf(impact / 22.0, 0.35, 1.0)
+			var lz: int = int(floor(maxf(0.0, -_pos.z) / TerrainCourse.ZONE_LEN)) % BIOMES.size()
+			if course.is_in_water(_pos.x, _pos.y, _pos.z) and not bool(BIOMES[lz].get("frozen_rivers", false)):
+				_water_ripple_pos = _pos
+				_water_ripple_amp = 1.0
+				droplet.trigger_water_splash(clampf(impact / 18.0, 0.75, 1.35))
+				audio.play_water_splash(clampf(impact / 18.0, 0.75, 1.35))
 
 			var v_dir := Vector2(-_vel.z, _vel.y).normalized()
 			var g_dir := Vector2(1.0, slope).normalized()
 			var angle_deg: float = rad_to_deg(acos(clampf(v_dir.dot(g_dir), -1.0, 1.0)))
 
 			if _air_time >= 0.22 and slope < -0.04 and (angle_deg < PERFECT_ANGLE_DEG or _was_slamming_air):
-				_speed += PERFECT_BOOST * float(_stats["landing_boost"]) + impact * 0.42
+				var raw_boost: float = (PERFECT_BOOST + impact * 0.48) * float(_stats["landing_boost"])
+				# Smooth asymptotic soft speed cap so chaining slope drops feels thrilling yet controllable!
+				var soft_cap: float = float(_stats["top_speed"]) * 0.96
+				var eff_boost: float = raw_boost / (1.0 + maxf(0.0, _speed - soft_cap) * 0.068)
+				_speed += eff_boost
+				_fov_kick = minf(11.0, _fov_kick + 6.0)
+				droplet.trigger_boost_flash()
 				droplet.trigger_squash(clampf(0.85 + impact * 0.025, 0.85, 1.40))
 				audio.play_land(true, clampf(impact / 28.0, 0.35, 1.0))
-				hud.show_toast("PERFECT LANDING")
+				if bool(_stats.get("double_drop_nova", false)):
+					_dash_cd = 0.0
+					_air_dashes_left = int(_stats["air_dashes"])
+					hud.show_toast("NOVA SLOPE BOOST!")
+				else:
+					if float(_stats.get("drop_cd_refund", 0.0)) > 0.01:
+						_dash_cd = maxf(0.0, _dash_cd * (1.0 - float(_stats["drop_cd_refund"])))
+					hud.show_toast("SLOPE BOOST!")
 			elif _air_time >= 0.18:
 				droplet.trigger_squash(clampf(0.45 + impact * 0.028, 0.45, 1.25))
 				if slope < -0.02:
@@ -935,4 +1057,5 @@ func _update_camera(dt: float, steer: float) -> void:
 	_safe_look(_cam_look)
 
 	var target_fov: float = clampf(64.0 + (_speed - 18.0) * 0.32, 64.0, 78.0)
-	cam.fov = lerpf(cam.fov, target_fov, minf(1.0, dt * 5.0))
+	_fov_kick = maxf(0.0, _fov_kick - dt * 11.0)
+	cam.fov = lerpf(cam.fov, target_fov + _fov_kick, minf(1.0, dt * 5.0))

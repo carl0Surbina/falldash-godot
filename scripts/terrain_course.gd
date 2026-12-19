@@ -9,7 +9,7 @@ const STEP_Z: float = 3.0
 const CELLS_X: int = 72
 const CELLS_Z: int = 16
 const POOL_CHUNKS: int = 12
-const GRASS_TUFTS_PER_CHUNK: int = 650
+const GRASS_TUFTS_PER_CHUNK: int = 1800
 
 const FAR_CHUNK_LEN: float = 72.0
 const FAR_STEP_X: float = 8.0
@@ -105,51 +105,56 @@ static func _hash_f(idx: int, salt: int) -> float:
 	return float(n & 0xFFFF) / 65536.0
 
 func _build_grass_cluster_mesh() -> ArrayMesh:
-	# Ultra-lightweight 3-blade x 2-segment grass tuft (9 tris/tuft) for locked 60 FPS on Android
+	# 9/10 Breath-of-the-Wild / Ghibli curved 3D tapering 5-blade tuft (25 tris/tuft, knee-high 0.48..0.68m, zero flat cards!)
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
 	var uvs := PackedVector2Array()
 	var indices := PackedInt32Array()
 
-	var blade_defs: Array = [
-		[Vector3(-0.18, 0.0, -0.06), 0.15, 0.88, 0.18, 0.22],
-		[Vector3(0.02,  0.0,  0.14), 0.16, 1.02, 2.25, 0.24],
-		[Vector3(0.18,  0.0, -0.08), 0.14, 0.82, 4.35, 0.21],
+	# (origin_xz, base_width, height, yaw, outward_arch)
+	var blades: Array = [
+		[Vector3(-0.34, 0.0, -0.18), 0.21, 0.62, 0.35, 0.32],
+		[Vector3( 0.28, 0.0, -0.24), 0.20, 0.70, 1.62, 0.36],
+		[Vector3( 0.02, 0.0,  0.04), 0.22, 0.74, 2.85, 0.30],
+		[Vector3(-0.24, 0.0,  0.30), 0.20, 0.58, 4.10, 0.34],
+		[Vector3( 0.32, 0.0,  0.22), 0.20, 0.66, 5.38, 0.35],
 	]
 
-	for b in blade_defs:
-		var origin: Vector3 = b[0]
+	for b in blades:
+		var orig: Vector3 = b[0]
 		var w0: float = float(b[1])
 		var h: float = float(b[2])
 		var yaw: float = float(b[3])
-		var lean: float = float(b[4])
+		var arch: float = float(b[4])
 		var right := Vector3(cos(yaw), 0.0, -sin(yaw))
 		var fwd := Vector3(sin(yaw), 0.0, cos(yaw))
 		var base_v: int = verts.size()
 
-		var segs: int = 2
-		for s in range(segs):
-			var t: float = float(s) / float(segs)
-			var w: float = w0 * (1.0 - t * 0.55)
-			var center: Vector3 = origin + Vector3(0.0, h * t, 0.0) + fwd * (lean * t * t)
-			verts.append(center - right * (w * 0.5))
-			verts.append(center + right * (w * 0.5))
+		# 3 segments (2 quads + 1 pointed tip triangle = 5 tris/blade) with graceful arch & sunk -0.05m root
+		var ts: Array[float] = [0.0, 0.36, 0.72]
+		for t in ts:
+			var w: float = w0 * (1.0 - t * 0.62)
+			var y: float = -0.05 + h * (t - 0.08 * t * t)
+			var c: Vector3 = orig + Vector3(0.0, y, 0.0) + fwd * (arch * t * t)
+			verts.append(c - right * (w * 0.5))
+			verts.append(c + right * (w * 0.5))
 			norms.append(Vector3.UP)
 			norms.append(Vector3.UP)
 			uvs.append(Vector2(0.0, 1.0 - t))
 			uvs.append(Vector2(1.0, 1.0 - t))
 
-		var tip: Vector3 = origin + Vector3(0.0, h, 0.0) + fwd * lean
+		var tip: Vector3 = orig + Vector3(0.0, -0.05 + h * 0.92, 0.0) + fwd * arch
 		verts.append(tip)
 		norms.append(Vector3.UP)
 		uvs.append(Vector2(0.5, 0.0))
 
-		var a: int = base_v
-		var b1: int = base_v + 1
-		var c: int = base_v + 2
-		var d: int = base_v + 3
-		var tip_idx: int = base_v + 4
-		indices.append_array([a, b1, c, b1, d, c, c, d, tip_idx])
+		indices.append_array([
+			base_v + 0, base_v + 1, base_v + 2,
+			base_v + 1, base_v + 3, base_v + 2,
+			base_v + 2, base_v + 3, base_v + 4,
+			base_v + 3, base_v + 5, base_v + 4,
+			base_v + 4, base_v + 5, base_v + 6,
+		])
 
 	var arrays: Array = []
 	arrays.resize(Mesh.ARRAY_MAX)
@@ -397,27 +402,49 @@ func update_grass_interaction(gary_pos: Vector3, gary_vel: Vector3, squash_imp: 
 		var v: Vector4 = trail[i] if i < trail.size() else Vector4(0.0, -999.0, 0.0, 0.0)
 		_blade_mat.set_shader_parameter("trail_%d" % i, v)
 
+func update_water_ripples(pos: Vector3, dir_xz: Vector2, skim_intensity: float, ripple_time: float, ripple_amp: float) -> void:
+	if _water_mat:
+		_water_mat.set_shader_parameter("gary_water_pos", pos)
+		_water_mat.set_shader_parameter("gary_water_dir", dir_xz)
+		_water_mat.set_shader_parameter("skim_intensity", skim_intensity)
+		_water_mat.set_shader_parameter("ripple_time", ripple_time)
+		_water_mat.set_shader_parameter("ripple_amp", ripple_amp)
+
+func distance_to_nearest_river(d: float) -> float:
+	if d < RIVER_FIRST_D - 160.0:
+		return absf(RIVER_FIRST_D - d)
+	var k: int = maxi(0, int(round((d - RIVER_FIRST_D) / RIVER_SPACING)))
+	var rd: float = RIVER_FIRST_D + float(k) * RIVER_SPACING
+	return absf(rd - d)
+
 func apply_biome_blend(b_a: Dictionary, b_b: Dictionary, trans_d_start: float, trans_d_end: float, water_t: float) -> void:
 	if _grass_mat:
 		_grass_mat.set_shader_parameter("sun_crest_gold", b_a["grass_crest"])
 		_grass_mat.set_shader_parameter("mid_emerald", b_a["grass_mid"])
 		_grass_mat.set_shader_parameter("deep_teal_shade", b_a["grass_deep"])
+		_grass_mat.set_shader_parameter("wind_band_color", b_a.get("wind_band", Color(0.76, 0.93, 0.58)))
 		_grass_mat.set_shader_parameter("dry_sand", b_a["sand_dry"])
 		_grass_mat.set_shader_parameter("wet_sand", b_a["sand_wet"])
 		_grass_mat.set_shader_parameter("next_sun_crest", b_b["grass_crest"])
 		_grass_mat.set_shader_parameter("next_mid_emerald", b_b["grass_mid"])
 		_grass_mat.set_shader_parameter("next_deep_shade", b_b["grass_deep"])
+		_grass_mat.set_shader_parameter("next_wind_band_color", b_b.get("wind_band", Color(0.76, 0.93, 0.58)))
 		_grass_mat.set_shader_parameter("next_dry_sand", b_b["sand_dry"])
 		_grass_mat.set_shader_parameter("next_wet_sand", b_b["sand_wet"])
 		_grass_mat.set_shader_parameter("trans_d_start", trans_d_start)
 		_grass_mat.set_shader_parameter("trans_d_end", trans_d_end)
 	if _blade_mat:
-		_blade_mat.set_shader_parameter("root_emerald", b_a["blade_root"])
-		_blade_mat.set_shader_parameter("mid_meadow", b_a["blade_mid"])
+		# Share EXACT terrain color uniforms so blade roots (v_height 0.0..0.32) dissolve 100% invisibly!
+		_blade_mat.set_shader_parameter("sun_crest_gold", b_a["grass_crest"])
+		_blade_mat.set_shader_parameter("mid_emerald", b_a["grass_mid"])
+		_blade_mat.set_shader_parameter("deep_teal_shade", b_a["grass_deep"])
 		_blade_mat.set_shader_parameter("tip_sunlit_gold", b_a["blade_tip"])
-		_blade_mat.set_shader_parameter("next_root", b_b["blade_root"])
-		_blade_mat.set_shader_parameter("next_mid", b_b["blade_mid"])
+		_blade_mat.set_shader_parameter("wind_band_color", b_a.get("wind_band", Color(0.76, 0.93, 0.58)))
+		_blade_mat.set_shader_parameter("next_sun_crest", b_b["grass_crest"])
+		_blade_mat.set_shader_parameter("next_mid_emerald", b_b["grass_mid"])
+		_blade_mat.set_shader_parameter("next_deep_shade", b_b["grass_deep"])
 		_blade_mat.set_shader_parameter("next_tip", b_b["blade_tip"])
+		_blade_mat.set_shader_parameter("next_wind_band_color", b_b.get("wind_band", Color(0.76, 0.93, 0.58)))
 		_blade_mat.set_shader_parameter("trans_d_start", trans_d_start)
 		_blade_mat.set_shader_parameter("trans_d_end", trans_d_end)
 	if _water_mat:
@@ -425,6 +452,9 @@ func apply_biome_blend(b_a: Dictionary, b_b: Dictionary, trans_d_start: float, t
 		_water_mat.set_shader_parameter("mid_lagoon_cyan", (b_a["water_mid"] as Color).lerp(b_b["water_mid"], water_t))
 		_water_mat.set_shader_parameter("deep_sapphire", (b_a["water_deep"] as Color).lerp(b_b["water_deep"], water_t))
 		_water_mat.set_shader_parameter("sky_reflect", (b_a["sky_horizon"] as Color).lerp(b_b["sky_horizon"], water_t))
+		var fr_a: float = 1.0 if bool(b_a.get("frozen_rivers", false)) else 0.0
+		var fr_b: float = 1.0 if bool(b_b.get("frozen_rivers", false)) else 0.0
+		_water_mat.set_shader_parameter("is_frozen", lerpf(fr_a, fr_b, water_t))
 
 func build_stage(stage_num: int) -> void:
 	build_endless_run(stage_num)
@@ -505,9 +535,12 @@ func _ramp_boost_at(x: float, d: float) -> float:
 	var lat_w: float = exp(-(dx * dx) / (26.0 * 26.0))
 	if lat_w < 0.02:
 		return 0.0
-	# Smooth valley dip ahead of ramp (-3.2m at dd=-20m) feeding into a sculpted launch kicker (+4.4m at dd=+12m)!
-	var dip: float = -3.2 * exp(-((dd + 20.0) * (dd + 20.0)) / (16.0 * 16.0))
-	var kicker: float = 4.4 * exp(-((dd - 12.0) * (dd - 12.0)) / (11.5 * 11.5))
+	# Rare MEGA-HILL giant crest (~every 4th kicker slot = ~740-920m) for huge thrilling big-air drops!
+	var is_mega: bool = (slot > 0 and (slot % 4) == 2)
+	var dip_amp: float = -4.6 if is_mega else -3.2
+	var kick_amp: float = 8.4 if is_mega else 4.6
+	var dip: float = dip_amp * exp(-((dd + 20.0) * (dd + 20.0)) / (16.5 * 16.5))
+	var kicker: float = kick_amp * exp(-((dd - 12.0) * (dd - 12.0)) / (12.0 * 12.0))
 	return (dip + kicker) * lat_w
 
 func _base_height_at(x: float, z: float) -> float:
@@ -515,7 +548,7 @@ func _base_height_at(x: float, z: float) -> float:
 	var d: float = -z
 	var base_drop: float = -d * 0.145
 	var wave1: float = sin(d * 0.039 + 0.6) * 8.0 + sin(d * 0.019 - 0.5) * 5.6
-	var wave2: float = cos(d * 0.012 + 0.9) * 3.6
+	var wave2: float = cos(d * 0.012 + 0.9) * 3.6 + sin(d * 0.084 + 0.35) * 1.75
 	var lateral_dx: float = x - center_x(d)
 	var bowl: float = minf(20.0, (lateral_dx * lateral_dx) * 0.0028)
 	var cross_roll: float = sin(x * 0.038 + d * 0.015) * 2.4 + cos(x * 0.024 - d * 0.020) * 1.8
@@ -766,7 +799,7 @@ func _update_grass_lod(player_chunk: int) -> void:
 		if dist_chunks >= -1 and dist_chunks <= 2:
 			mm.visible_instance_count = full_cnt
 		elif dist_chunks >= 3 and dist_chunks <= 4:
-			mm.visible_instance_count = int(float(full_cnt) * 0.45)
+			mm.visible_instance_count = int(float(full_cnt) * 0.55)
 		else:
 			mm.visible_instance_count = 0
 
@@ -903,40 +936,58 @@ func _compute_near_chunk_data(chunk_idx: int, gen: int) -> Dictionary:
 	var grass_buf := PackedFloat32Array()
 	grass_buf.resize(GRASS_TUFTS_PER_CHUNK * 12)
 	var count: int = 0
-	var max_attempts: int = GRASS_TUFTS_PER_CHUNK * 2
-	for _a in range(max_attempts):
-		if count >= GRASS_TUFTS_PER_CHUNK:
-			break
-		var wz: float = z_start - rng.randf() * CHUNK_LEN
-		var wx: float = center_x(-wz) + rng.randf_range(-56.0, 56.0)
-		var fx: float = (wx - x_origin) / STEP_X
-		var fz: float = (z_start - wz) / STEP_Z
-		var ix0: int = clampi(int(floor(fx)), 0, CELLS_X - 1)
-		var iz0: int = clampi(int(floor(fz)), 0, CELLS_Z - 1)
-		var tx: float = clampf(fx - float(ix0), 0.0, 1.0)
-		var tz: float = clampf(fz - float(iz0), 0.0, 1.0)
-		var v00: int = iz0 * vx_count + ix0
-		var v10: int = v00 + 1
-		var v01: int = v00 + vx_count
-		var v11: int = v01 + 1
+	# Tight jittered uniform grid (50 x 32 = 1600 slots across +-38m x 48m) -> ZERO clumpy polka-dots or bare patches!
+	var gx_n: int = 50
+	var gz_n: int = 36
+	var span_x: float = 68.0
+	var dx_cell: float = span_x / float(gx_n)
+	var dz_cell: float = CHUNK_LEN / float(gz_n)
+	for iz_g in range(gz_n):
+		for ix_g in range(gx_n):
+			if count >= GRASS_TUFTS_PER_CHUNK:
+				break
+			var cell_id: int = iz_g * gx_n + ix_g
+			var wz: float = z_start - (float(iz_g) + rng.randf_range(0.12, 0.88)) * dz_cell
+			var d_pt: float = maxf(0.0, -wz)
+			var zone_i: int = int(floor(d_pt / ZONE_LEN)) % 4
+			# Crystal Alpine (Biome 3, snowy) has way less grass (~12% sparse frosty tufts peeking through snow)!
+			if zone_i == 3 and _hash_f(cell_id, chunk_idx + 313) > 0.12:
+				continue
+			var wx: float = center_x(d_pt) - span_x * 0.5 + (float(ix_g) + rng.randf_range(0.12, 0.88)) * dx_cell
+			var fx: float = (wx - x_origin) / STEP_X
+			var fz: float = (z_start - wz) / STEP_Z
+			var ix0: int = clampi(int(floor(fx)), 0, CELLS_X - 1)
+			var iz0: int = clampi(int(floor(fz)), 0, CELLS_Z - 1)
+			var tx: float = clampf(fx - float(ix0), 0.0, 1.0)
+			var tz: float = clampf(fz - float(iz0), 0.0, 1.0)
+			var v00: int = iz0 * vx_count + ix0
+			var v10: int = v00 + 1
+			var v01: int = v00 + vx_count
+			var v11: int = v01 + 1
 
-		var max_mask: float = maxf(maxf(l_mask[v00], l_mask[v10]), maxf(l_mask[v01], l_mask[v11]))
-		var min_rel: float = minf(minf(l_rel[v00], l_rel[v10]), minf(l_rel[v01], l_rel[v11]))
-		if max_mask > 0.01 or min_rel < 2.2:
-			continue
-		var ny: float = lerpf(lerpf(norms[v00].y, norms[v10].y, tx), lerpf(norms[v01].y, norms[v11].y, tx), tz)
-		if ny < 0.72:
-			continue
-		var wy: float = lerpf(lerpf(heights[v00], heights[v10], tx), lerpf(heights[v01], heights[v11], tx), tz) - 0.04
-		var yaw: float = rng.randf_range(0.0, TAU)
-		var sc: float = rng.randf_range(0.85, 1.38)
-		var cr: float = cos(yaw) * sc
-		var sr: float = sin(yaw) * sc
-		var bi: int = count * 12
-		grass_buf[bi + 0] = cr;   grass_buf[bi + 1] = 0.0; grass_buf[bi + 2] = sr;   grass_buf[bi + 3] = wx
-		grass_buf[bi + 4] = 0.0;  grass_buf[bi + 5] = sc;  grass_buf[bi + 6] = 0.0;  grass_buf[bi + 7] = wy
-		grass_buf[bi + 8] = -sr;  grass_buf[bi + 9] = 0.0; grass_buf[bi + 10] = cr;  grass_buf[bi + 11] = wz
-		count += 1
+			var max_mask: float = maxf(maxf(l_mask[v00], l_mask[v10]), maxf(l_mask[v01], l_mask[v11]))
+			var min_rel: float = minf(minf(l_rel[v00], l_rel[v10]), minf(l_rel[v01], l_rel[v11]))
+			if max_mask > 0.01 or min_rel < 2.2:
+				continue
+			var n0: Vector3 = norms[v00].lerp(norms[v10], tx)
+			var n1: Vector3 = norms[v01].lerp(norms[v11], tx)
+			var sn: Vector3 = n0.lerp(n1, tz).normalized()
+			if sn.y < 0.72:
+				continue
+			var wy: float = lerpf(lerpf(heights[v00], heights[v10], tx), lerpf(heights[v01], heights[v11], tx), tz) - 0.02
+			var yaw: float = rng.randf_range(0.0, TAU)
+			var sc_xz: float = rng.randf_range(0.95, 1.45)
+			var sc_y: float = rng.randf_range(0.85, 1.25)
+			# Align tuft +Y to EXACT terrain surface normal so roots match terrain lighting 100% invisibly!
+			var ref_v := Vector3(cos(yaw), 0.0, sin(yaw))
+			var bx: Vector3 = ref_v.cross(sn).normalized() * sc_xz
+			var bz: Vector3 = sn.cross(bx).normalized() * sc_xz
+			var by: Vector3 = sn * sc_y
+			var bi: int = count * 12
+			grass_buf[bi + 0] = bx.x; grass_buf[bi + 1] = by.x; grass_buf[bi + 2] = bz.x; grass_buf[bi + 3] = wx
+			grass_buf[bi + 4] = bx.y; grass_buf[bi + 5] = by.y; grass_buf[bi + 6] = bz.y; grass_buf[bi + 7] = wy
+			grass_buf[bi + 8] = bx.z; grass_buf[bi + 9] = by.z; grass_buf[bi + 10] = bz.z; grass_buf[bi + 11] = wz
+			count += 1
 
 	return {
 		"index": chunk_idx,
@@ -1167,6 +1218,38 @@ func _spawn_band(band_idx: int, immediate_trees: bool = false) -> void:
 				})
 		d += rng.randf_range(28.0, 44.0)
 
+	# 2b. Rideable Natural Mossy Ramp Rocks & Curved Fallen Root-Ramp Trees (launch Gary into downhill slopes!)
+	var rp_d: float = maxf(68.0, d_start + 32.0)
+	while rp_d < d_end - 28.0:
+		var rcx0: float = center_x(rp_d) + rng.randf_range(-10.0, 10.0)
+		var rpz: float = -rp_d
+		if not is_near_water(rcx0, rpz, 12.0) and normal_at(rcx0, rpz).y >= 0.78:
+			var rpy: float = height_at(rcx0, rpz)
+			if rng.randf() < 0.55:
+				_spawn_ramp_rock(root, Vector3(rcx0, rpy, rpz), b_rideables)
+			else:
+				_spawn_root_ramp_tree(root, Vector3(rcx0, rpy, rpz), b_rideables)
+		rp_d += rng.randf_range(76.0, 112.0)
+
+	# 2c. Swaying Frutiger Aero Palm Trees (abundant in Tropical Atoll & lining riverbanks in Aero Meadow!)
+	var zone_b: int = int(floor(maxf(0.0, d_start) / ZONE_LEN)) % 4
+	if zone_b == 0 or zone_b == 1:
+		var palm_step: float = 28.0 if zone_b == 1 else 54.0
+		var pd0: float = maxf(44.0, d_start + 14.0)
+		while pd0 < d_end - 12.0:
+			for pside in [-1.0, 1.0]:
+				if zone_b == 0 and rng.randf() > 0.52:
+					continue
+				var px2: float = center_x(pd0) + pside * rng.randf_range(16.0, 32.0)
+				var pz2: float = -pd0 + rng.randf_range(-8.0, 8.0)
+				if not is_in_water(px2, height_at(px2, pz2), pz2) and normal_at(px2, pz2).y >= 0.74:
+					_spawn_palm_tree(root, Vector3(px2, height_at(px2, pz2) - 0.15, pz2), rng.randf_range(0.95, 1.38), rng)
+			pd0 += palm_step
+
+	# 2d. Lightweight Meadow Wildflower Patches (white daisies, sunny yellow blooms, sky-blue petals — 0 in Crystal Alpine!)
+	if zone_b != 3:
+		_spawn_wildflowers_band(root, d_start, d_end, rng)
+
 	# 3. Boost rings (1-2 per band)
 	var rd: float = maxf(110.0, d_start + 55.0)
 	while rd < d_end - 40.0:
@@ -1366,6 +1449,8 @@ func check_tree_trunk_hit(pos: Vector3) -> Dictionary:
 func check_boulder_crash(pos: Vector3, vel_y: float) -> Dictionary:
 	# Crashing into a boulder from the side/front when NOT coming down onto its top costs 1 heart!
 	for r in rideables:
+		if bool(r.get("is_ramp", false)):
+			continue
 		var dz: float = pos.z - float(r["z"])
 		var rad: float = float(r["radius"]) * 0.86
 		if absf(dz) > rad + 1.2:
@@ -1389,7 +1474,8 @@ func get_rideable_surface(x: float, y: float, z: float) -> Dictionary:
 		var dx: float = x - float(r["x"])
 		if dx * dx + dz * dz <= rad * rad:
 			var ty: float = float(r["top_y"])
-			if absf(y - ty) < 1.35:
+			var tol: float = 2.4 if bool(r.get("is_ramp", false)) else 1.35
+			if absf(y - ty) < tol:
 				return r
 	return {}
 
@@ -1437,3 +1523,202 @@ func animate_items(dt: float, player_pos: Vector3, magnet_radius: float) -> Dict
 			ring_hit = true
 
 	return {"coins": coins_gained, "ring": ring_hit}
+
+
+func _spawn_ramp_rock(parent: Node3D, pos: Vector3, b_rideables: Array[Dictionary]) -> void:
+	# Smooth moss-topped angled wedge boulder with sunlit aqua-moss sheen (clearly rideable, never a hazard!)
+	var holder := Node3D.new()
+	holder.position = pos
+	parent.add_child(holder)
+
+	var wmat := StandardMaterial3D.new()
+	wmat.albedo_color = Color(0.44, 0.50, 0.46)
+	wmat.roughness = 0.72
+	var mmat := StandardMaterial3D.new()
+	mmat.albedo_color = Color(0.30, 0.76, 0.28)
+	mmat.emission_enabled = true
+	mmat.emission = Color(0.20, 0.65, 0.36)
+	mmat.emission_energy_multiplier = 0.16
+	mmat.roughness = 0.48
+
+	# Sculpted rising river-boulder ramp (3 organic overlapping smooth stones sloping up toward -Z)
+	var stones := [
+		[Vector3(0.0, 0.35, 2.2), Vector3(2.8, 0.65, 2.6)],
+		[Vector3(0.0, 0.80, 0.1), Vector3(2.6, 1.05, 2.8)],
+		[Vector3(0.0, 1.25, -2.0), Vector3(2.4, 1.35, 2.5)],
+	]
+	for st in stones:
+		var sm := SphereMesh.new()
+		sm.radial_segments = 12
+		sm.rings = 8
+		sm.radius = 1.0
+		sm.height = 2.0
+		var mi := MeshInstance3D.new()
+		mi.mesh = sm
+		mi.material_override = wmat
+		mi.position = st[0]
+		mi.scale = st[1]
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		holder.add_child(mi)
+		# Lush sunlit moss cap hugging top of each stone
+		var moss := MeshInstance3D.new()
+		moss.mesh = sm
+		moss.material_override = mmat
+		moss.position = st[0] + Vector3(0.0, st[1].y * 0.42, 0.0)
+		moss.scale = Vector3(st[1].x * 0.92, st[1].y * 0.48, st[1].z * 0.92)
+		moss.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		holder.add_child(moss)
+
+	b_rideables.append({
+		"x": pos.x, "z": pos.z,
+		"top_y": pos.y + 1.55,
+		"radius": 3.6,
+		"launch_vy": 14.8,
+		"launch_boost": 7.5,
+		"kind": "ramp_rock",
+		"is_ramp": true,
+	})
+
+func _spawn_root_ramp_tree(parent: Node3D, pos: Vector3, b_rideables: Array[Dictionary]) -> void:
+	# Arched mossy fallen trunk / sweeping curved root-ramp angled along the course!
+	var holder := Node3D.new()
+	holder.position = pos
+	parent.add_child(holder)
+
+	var bark := StandardMaterial3D.new()
+	bark.albedo_color = Color(0.46, 0.32, 0.20)
+	bark.roughness = 0.78
+	var moss := StandardMaterial3D.new()
+	moss.albedo_color = Color(0.30, 0.74, 0.30)
+	moss.emission_enabled = true
+	moss.emission = Color(0.22, 0.66, 0.36)
+	moss.emission_energy_multiplier = 0.20
+	moss.roughness = 0.52
+
+	var segs: int = 4
+	for i in range(segs):
+		var t: float = float(i) / float(segs - 1)
+		var cyl := CylinderMesh.new()
+		cyl.bottom_radius = lerpf(1.05, 0.62, t)
+		cyl.top_radius = lerpf(0.92, 0.48, t)
+		cyl.height = 2.6
+		cyl.radial_segments = 8
+		var seg := MeshInstance3D.new()
+		seg.mesh = cyl
+		seg.material_override = bark if (i % 2 == 0) else moss
+		seg.position = Vector3(0.0, 0.35 + t * 2.15, 3.0 - t * 6.4)
+		seg.rotation_degrees = Vector3(-72.0 + t * 14.0, 0.0, 0.0)
+		seg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		holder.add_child(seg)
+
+	b_rideables.append({
+		"x": pos.x, "z": pos.z,
+		"top_y": pos.y + 1.85,
+		"radius": 3.4,
+		"launch_vy": 15.8,
+		"launch_boost": 8.5,
+		"kind": "root_ramp",
+		"is_ramp": true,
+	})
+
+func _spawn_palm_tree(parent: Node3D, pos: Vector3, sc: float, rng: RandomNumberGenerator) -> void:
+	var holder := Node3D.new()
+	holder.position = pos
+	holder.rotation.y = rng.randf_range(0.0, TAU)
+	parent.add_child(holder)
+
+	var trunk_mat := StandardMaterial3D.new()
+	trunk_mat.albedo_color = Color(0.56, 0.40, 0.24)
+	trunk_mat.roughness = 0.78
+	var frond_mat := StandardMaterial3D.new()
+	frond_mat.albedo_color = Color(0.24, 0.70, 0.24)
+	frond_mat.emission_enabled = true
+	frond_mat.emission = Color(0.16, 0.52, 0.16)
+	frond_mat.emission_energy_multiplier = 0.16
+	frond_mat.roughness = 0.45
+	frond_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	# Graceful curved segmented palm trunk
+	var cur := Vector3.ZERO
+	var lean_dir: float = rng.randf_range(0.18, 0.34)
+	for i in range(5):
+		var t: float = float(i) / 4.0
+		var seg_h: float = 1.9 * sc
+		var cyl := CylinderMesh.new()
+		cyl.bottom_radius = lerpf(0.36, 0.18, t) * sc
+		cyl.top_radius = lerpf(0.30, 0.15, t) * sc
+		cyl.height = seg_h
+		cyl.radial_segments = 7
+		var sm := MeshInstance3D.new()
+		sm.mesh = cyl
+		sm.material_override = trunk_mat
+		var tilt: float = lean_dir * (0.4 + t * 0.9)
+		sm.position = cur + Vector3(sin(tilt) * seg_h * 0.5, cos(tilt) * seg_h * 0.5, 0.0)
+		sm.rotation.z = -tilt
+		sm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		holder.add_child(sm)
+		cur += Vector3(sin(tilt) * seg_h * 0.92, cos(tilt) * seg_h * 0.92, 0.0)
+
+	# 7 lush arching tropical palm fronds radiating from crown
+	var frond_mesh := QuadMesh.new()
+	frond_mesh.size = Vector2(1.15 * sc, 4.4 * sc)
+	for fi in range(7):
+		var ang: float = float(fi) / 7.0 * TAU + rng.randf_range(-0.15, 0.15)
+		var fm := MeshInstance3D.new()
+		fm.mesh = frond_mesh
+		fm.material_override = frond_mat
+		fm.position = cur + Vector3(cos(ang) * 1.65 * sc, -0.15 * sc, sin(ang) * 1.65 * sc)
+		fm.rotation = Vector3(-1.12, -ang + PI * 0.5, 0.0)
+		fm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		holder.add_child(fm)
+
+func _spawn_wildflowers_band(parent: Node3D, d_start: float, d_end: float, rng: RandomNumberGenerator) -> void:
+	# Lightweight single MultiMeshInstance3D per 240m band (white daisies, sunny yellow blooms, sky-blue petals!)
+	var count_max: int = 110
+	var sp := SphereMesh.new()
+	sp.radius = 0.22
+	sp.height = 0.14
+	sp.radial_segments = 6
+	sp.rings = 4
+	var fmat := StandardMaterial3D.new()
+	fmat.vertex_color_use_as_albedo = true
+	fmat.roughness = 0.55
+	fmat.emission_enabled = true
+	fmat.emission = Color(0.85, 0.88, 0.82)
+	fmat.emission_energy_multiplier = 0.18
+	sp.material = fmat
+
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = sp
+	mm.instance_count = count_max
+
+	var palette: Array[Color] = [
+		Color(1.0, 0.99, 0.96),
+		Color(1.0, 0.90, 0.24),
+		Color(0.56, 0.86, 1.0),
+		Color(1.0, 0.74, 0.84),
+	]
+	var placed: int = 0
+	for _i in range(count_max * 2):
+		if placed >= count_max:
+			break
+		var fd: float = rng.randf_range(d_start + 6.0, d_end - 6.0)
+		var fx: float = center_x(fd) + rng.randf_range(-30.0, 30.0)
+		var fz: float = -fd
+		if is_near_water(fx, fz, 7.5):
+			continue
+		if normal_at(fx, fz).y < 0.78:
+			continue
+		var fy: float = height_at(fx, fz) + rng.randf_range(0.32, 0.48)
+		var sc: float = rng.randf_range(0.75, 1.35)
+		mm.set_instance_transform(placed, Transform3D(Basis().scaled(Vector3(sc, sc * 0.7, sc)), Vector3(fx, fy, fz)))
+		mm.set_instance_color(placed, palette[placed % palette.size()])
+		placed += 1
+
+	mm.visible_instance_count = placed
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mmi)

@@ -13,6 +13,8 @@ var _next_idx: int = 0
 var _bgm_player: AudioStreamPlayer
 var _wind_player: AudioStreamPlayer
 var _skim_player: AudioStreamPlayer
+var _river_player: AudioStreamPlayer
+var _ice_player: AudioStreamPlayer
 
 var muted: bool = false
 var music_enabled: bool = true
@@ -80,6 +82,28 @@ func _ready() -> void:
 			_skim_player.stream = sst
 			_skim_player.play()
 
+	# Proximity & crossing rushing-river water flow loop!
+	_river_player = AudioStreamPlayer.new()
+	_river_player.volume_db = -60.0
+	add_child(_river_player)
+	if ResourceLoader.exists("res://assets/audio/river_flow.ogg"):
+		var rst := load("res://assets/audio/river_flow.ogg") as AudioStreamOggVorbis
+		if rst:
+			rst.loop = true
+			_river_player.stream = rst
+			_river_player.play()
+
+	# Crystalline ice-glide loop for frozen Crystal Alpine rivers!
+	_ice_player = AudioStreamPlayer.new()
+	_ice_player.volume_db = -60.0
+	add_child(_ice_player)
+	if ResourceLoader.exists("res://assets/audio/ice_glide.ogg"):
+		var ist := load("res://assets/audio/ice_glide.ogg") as AudioStreamOggVorbis
+		if ist:
+			ist.loop = true
+			_ice_player.stream = ist
+			_ice_player.play()
+
 func _process(dt: float) -> void:
 	if _pop_streak_timer > 0.0:
 		_pop_streak_timer = maxf(0.0, _pop_streak_timer - dt)
@@ -105,7 +129,7 @@ func set_music_enabled(enabled: bool) -> void:
 func set_bgm_ducked(ducked: bool) -> void:
 	_bgm_duck = 1.0 if ducked else 0.0
 
-func update_continuous_loops(dt: float, speed_kmh: float, slamming: bool, in_water: bool, active_play: bool) -> void:
+func update_continuous_loops(dt: float, speed_kmh: float, slamming: bool, in_water: bool, active_play: bool, river_proximity: float = 0.0, on_frozen_ice: bool = false) -> void:
 	var spd_01: float = clampf((speed_kmh - 55.0) / 165.0, 0.0, 1.0)
 	var wind_target_db: float = -60.0
 	if active_play and not muted:
@@ -115,11 +139,28 @@ func update_continuous_loops(dt: float, speed_kmh: float, slamming: bool, in_wat
 		_wind_player.pitch_scale = lerpf(0.86, 1.24, spd_01) + (0.10 if slamming else 0.0)
 
 	var skim_target_db: float = -60.0
-	if active_play and in_water and not muted:
-		skim_target_db = lerpf(-16.0, -9.0, spd_01)
+	if active_play and in_water and not on_frozen_ice and not muted:
+		skim_target_db = lerpf(-15.0, -7.5, spd_01)
 	if _skim_player:
 		_skim_player.volume_db = lerpf(_skim_player.volume_db, skim_target_db, minf(1.0, dt * 10.0))
-		_skim_player.pitch_scale = lerpf(0.95, 1.18, spd_01)
+		_skim_player.pitch_scale = lerpf(0.95, 1.22, spd_01)
+
+	# Smooth proximity & crossing rushing-river water flow on liquid rivers!
+	var river_target_db: float = -60.0
+	if active_play and not on_frozen_ice and not muted and (river_proximity > 0.02 or in_water):
+		var prox: float = 1.0 if in_water else clampf(river_proximity, 0.0, 1.0)
+		river_target_db = lerpf(-30.0, -11.0, prox)
+	if _river_player:
+		_river_player.volume_db = lerpf(_river_player.volume_db, river_target_db, minf(1.0, dt * 6.5))
+		_river_player.pitch_scale = lerpf(0.92, 1.10, spd_01)
+
+	# Crisp crystalline ice-glide sound on frozen Crystal Alpine rivers!
+	var ice_target_db: float = -60.0
+	if active_play and on_frozen_ice and not muted:
+		ice_target_db = lerpf(-18.0, -9.5, spd_01)
+	if _ice_player:
+		_ice_player.volume_db = lerpf(_ice_player.volume_db, ice_target_db, minf(1.0, dt * 11.0))
+		_ice_player.pitch_scale = lerpf(0.94, 1.24, spd_01)
 
 func _play_stream(st: AudioStream, volume_db: float, pitch_min: float, pitch_max: float) -> void:
 	if muted or st == null:
@@ -179,3 +220,12 @@ func play_skim() -> void:
 
 func play_bounce() -> void:
 	play_sfx("bubble2", -3.5, 1.0, 1.14)
+
+func play_water_splash(intensity: float = 1.0) -> void:
+	var s: float = clampf(intensity, 0.4, 1.35)
+	play_sfx("land", lerpf(-8.0, -1.5, clampf(s / 1.35, 0.0, 1.0)), 1.02, 1.18)
+	play_sfx("skim", lerpf(-11.0, -5.0, clampf(s / 1.35, 0.0, 1.0)), 0.96, 1.14)
+
+func play_ice_sparkle() -> void:
+	play_sfx("bubble2", -5.0, 1.35, 1.55)
+	play_sfx("bubble1", -6.5, 1.48, 1.68)

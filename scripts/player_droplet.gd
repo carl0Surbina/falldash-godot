@@ -28,6 +28,7 @@ var shell_pivot: Node3D
 var droplet_mesh: MeshInstance3D
 var droplet_mat: ShaderMaterial
 var shadow_mesh: MeshInstance3D
+var shadow_mat: ShaderMaterial
 
 # Cute animated 3D goldfish inside the clear droplet!
 var fish_root: Node3D
@@ -44,8 +45,6 @@ var landing_splash_particles: CPUParticles3D
 var side_spray_l: CPUParticles3D
 var side_spray_r: CPUParticles3D
 var dissolve_particles: CPUParticles3D
-var wake_fin_l: MeshInstance3D
-var wake_fin_r: MeshInstance3D
 var _skim_wake_cur: float = 0.0
 
 var _scale_cur: Vector3 = Vector3.ONE
@@ -54,6 +53,13 @@ var _boost_glow: float = 0.0
 var _wobble_pulse: float = 0.0
 var _ground_flat_cur: float = 0.0
 var _slosh_cur: float = 0.0
+var _slosh_vel: float = 0.0
+var _fish_lag_x: float = 0.0
+var _fish_lag_vx: float = 0.0
+var _fish_lag_y: float = 0.0
+var _fish_lag_vy: float = 0.0
+var _prev_vel: Vector3 = Vector3.ZERO
+var _prev_steer: float = 0.0
 var _tail_dir_cur: Vector3 = Vector3(0.0, 0.25, 0.96).normalized()
 var _swim_time: float = 0.0
 var _air_osc_time: float = 0.0
@@ -95,72 +101,12 @@ func _ready() -> void:
 	quad.orientation = PlaneMesh.FACE_Y
 	shadow_mesh.mesh = quad
 	shadow_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var sh_mat := ShaderMaterial.new()
-	sh_mat.shader = load("res://shaders/contact_shadow.gdshader")
-	shadow_mesh.material_override = sh_mat
+	shadow_mat = ShaderMaterial.new()
+	shadow_mat.shader = load("res://shaders/contact_shadow.gdshader")
+	shadow_mesh.material_override = shadow_mat
 	add_child(shadow_mesh)
 
-	_build_skim_wakes()
 	_build_particles()
-
-func _build_wake_fin_mesh(side: float) -> ArrayMesh:
-	# Sleek curved translucent aqua-white hydroplane wake crest curving outward & back!
-	var verts := PackedVector3Array()
-	var norms := PackedVector3Array()
-	var uvs := PackedVector2Array()
-	var indices := PackedInt32Array()
-	var segs: int = 8
-	for i in range(segs + 1):
-		var t: float = float(i) / float(segs)
-		var z_p: float = lerpf(-0.35, 2.35, t)
-		var x_base: float = side * (0.42 + t * 0.95)
-		var arch_h: float = sin(t * PI) * 0.92 * (1.0 - t * 0.25)
-		var curl_x: float = side * (0.28 + sin(t * PI) * 0.42)
-		verts.append(Vector3(x_base, 0.02, z_p))
-		verts.append(Vector3(x_base + curl_x, 0.05 + arch_h, z_p + 0.14))
-		norms.append(Vector3(side * 0.5, 0.85, 0.1).normalized())
-		norms.append(Vector3(side * 0.7, 0.68, 0.15).normalized())
-		uvs.append(Vector2(t, 0.0))
-		uvs.append(Vector2(t, 1.0))
-	for i in range(segs):
-		var a: int = i * 2
-		var b: int = a + 1
-		var c: int = a + 2
-		var d: int = a + 3
-		indices.append_array([a, b, c, b, d, c])
-	var arrays: Array = []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = verts
-	arrays[Mesh.ARRAY_NORMAL] = norms
-	arrays[Mesh.ARRAY_TEX_UV] = uvs
-	arrays[Mesh.ARRAY_INDEX] = indices
-	var m := ArrayMesh.new()
-	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	return m
-
-func _build_skim_wakes() -> void:
-	var wmat := StandardMaterial3D.new()
-	wmat.albedo_color = Color(0.84, 0.98, 1.0, 0.78)
-	wmat.emission_enabled = true
-	wmat.emission = Color(0.55, 0.95, 1.0)
-	wmat.emission_energy_multiplier = 0.42
-	wmat.roughness = 0.12
-	wmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	wmat.cull_mode = BaseMaterial3D.CULL_DISABLED
-
-	wake_fin_l = MeshInstance3D.new()
-	wake_fin_l.mesh = _build_wake_fin_mesh(-1.0)
-	wake_fin_l.material_override = wmat
-	wake_fin_l.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	wake_fin_l.visible = false
-	add_child(wake_fin_l)
-
-	wake_fin_r = MeshInstance3D.new()
-	wake_fin_r.mesh = _build_wake_fin_mesh(1.0)
-	wake_fin_r.material_override = wmat
-	wake_fin_r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	wake_fin_r.visible = false
-	add_child(wake_fin_r)
 
 func _make_fish_mat(col: Color, em_strength: float = 0.26, rough: float = 0.24, alpha: float = 1.0, double_sided: bool = false) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -706,6 +652,43 @@ func _build_particles() -> void:
 	fish_splash_particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(fish_splash_particles)
 
+	# 2b. Lively curved water-droplet & foam-bead hydroplane spray arcs (replaces paper wake wings!)
+	var mist_mesh := SphereMesh.new()
+	mist_mesh.radius = 0.055
+	mist_mesh.height = 0.11
+	mist_mesh.radial_segments = 8
+	mist_mesh.rings = 5
+	var mist_mat := StandardMaterial3D.new()
+	mist_mat.albedo_color = Color(0.76, 0.96, 1.0, 0.70)
+	mist_mat.emission_enabled = true
+	mist_mat.emission = Color(0.62, 0.94, 1.0)
+	mist_mat.emission_energy_multiplier = 0.26
+	mist_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mist_mat.roughness = 0.05
+	mist_mesh.material = mist_mat
+
+	for side_i in [-1.0, 1.0]:
+		var sp := CPUParticles3D.new()
+		sp.amount = 52
+		sp.lifetime = 0.52
+		sp.local_coords = false
+		sp.emitting = false
+		sp.position = Vector3(side_i * 0.62, 0.18, 0.25)
+		sp.mesh = mist_mesh
+		sp.direction = Vector3(side_i * 0.82, 0.62, 0.45).normalized()
+		sp.spread = 24.0
+		sp.initial_velocity_min = 4.8
+		sp.initial_velocity_max = 10.2
+		sp.gravity = Vector3(0.0, -21.0, 0.0)
+		sp.scale_amount_min = 0.45
+		sp.scale_amount_max = 1.20
+		sp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(sp)
+		if side_i < 0.0:
+			side_spray_l = sp
+		else:
+			side_spray_r = sp
+
 	# 3. Heavy landing outward ground spray splash burst
 	landing_splash_particles = CPUParticles3D.new()
 	landing_splash_particles.amount = 22
@@ -823,8 +806,18 @@ func update_visual(dt: float, vel: Vector3, steer: float, grounded: bool, slammi
 	_tail_dir_cur = lerped_tail.normalized()
 
 	var aligned: Basis = _align_y_to(_tail_dir_cur)
-	# Visible liquid turn bank when steering left/right
-	var bank_basis := Basis(Vector3.FORWARD, -steer * 0.26)
+	# 2nd-order damped spring lateral slosh + acceleration & ramp-crest inertia physics!
+	var steer_acc: float = (steer - _prev_steer) / maxf(0.008, dt)
+	_prev_steer = steer
+	var accel_vec: Vector3 = (vel - _prev_vel) / maxf(0.008, dt)
+	_prev_vel = vel
+	var target_slosh: float = clampf(steer * 1.15 + clampf(steer_acc * 0.08, -0.55, 0.55), -1.45, 1.45)
+	var slosh_force: float = (target_slosh - _slosh_cur) * 145.0 - _slosh_vel * 8.4
+	_slosh_vel += slosh_force * dt
+	_slosh_cur = clampf(_slosh_cur + _slosh_vel * dt, -1.5, 1.5)
+
+	# Visible liquid turn bank + dynamic spring slosh lean
+	var bank_basis := Basis(Vector3.FORWARD, -_slosh_cur * 0.30)
 	shell_pivot.basis = (aligned * bank_basis).orthonormalized()
 
 	# 2. Truly fluid, bouncy underdamped harmonic spring squash & stretch!
@@ -842,8 +835,18 @@ func update_visual(dt: float, vel: Vector3, steer: float, grounded: bool, slammi
 		# Grounded gliding: subtle belly compression + speed elongation along travel axis
 		target = Vector3(1.10 + speed_frac * 0.08, 1.06 + speed_frac * 0.22, 0.92)
 
-	# Underdamped harmonic spring (k=190, c=6.8) -> juicy visible liquid jiggle on every impact!
-	var force: Vector3 = (target - _scale_cur) * 190.0 - _scale_vel * 6.8
+	# Add subtle acceleration & ramp-crest vertical stretch impulse!
+	var crest_stretch: float = clampf(accel_vec.y * 0.0065, -0.14, 0.22)
+	target.y += crest_stretch
+	target.x -= crest_stretch * 0.45
+	target.z -= crest_stretch * 0.45
+	if fast_skimming:
+		var skip_jiggle: float = sin(float(Time.get_ticks_msec()) * 0.028) * 0.055
+		target.y += skip_jiggle
+		target.x -= skip_jiggle * 0.5
+
+	# Underdamped harmonic spring (k=195, c=6.4) -> juicy visible liquid jelly rebound on every impact!
+	var force: Vector3 = (target - _scale_cur) * 195.0 - _scale_vel * 6.4
 	_scale_vel += force * dt
 	_scale_cur += _scale_vel * dt
 	_scale_cur.x = clampf(_scale_cur.x, 0.62, 1.50)
@@ -854,20 +857,16 @@ func update_visual(dt: float, vel: Vector3, steer: float, grounded: bool, slammi
 	var d_xz: float = lerpf(1.0, 0.36, d_cl)
 	var d_y: float = lerpf(1.0, 0.30, d_cl)
 	shell_pivot.scale = Vector3(_scale_cur.x * d_xz, _scale_cur.y * d_y, _scale_cur.z * d_xz)
-	center_pivot.position.y = lerpf(1.05, 0.48, d_cl)
+	var base_y: float = 0.84 if in_water else (0.88 if grounded else 0.96)
+	center_pivot.position.y = lerpf(base_y, 0.46, d_cl)
+	if shadow_mat:
+		shadow_mat.set_shader_parameter("in_water", 1.0 if in_water else 0.0)
+	if droplet_mesh:
+		droplet_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if in_water else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	center_pivot.visible = (not invuln_blink) or ((int(Time.get_ticks_msec() / 70) % 2) == 0)
 
 	# Twin V-shaped side wake waves & outward side spray when fast-skimming a river!
 	_skim_wake_cur = lerpf(_skim_wake_cur, 1.0 if fast_skimming else 0.0, minf(1.0, dt * 14.0))
-	var wake_vis: bool = _skim_wake_cur > 0.04
-	if wake_fin_l and wake_fin_r:
-		wake_fin_l.visible = wake_vis
-		wake_fin_r.visible = wake_vis
-		if wake_vis:
-			var pulse: float = 0.92 + 0.14 * sin(float(Time.get_ticks_msec()) * 0.025)
-			var ws := Vector3(_skim_wake_cur * 1.15, _skim_wake_cur * pulse * 1.15, _skim_wake_cur * 1.25)
-			wake_fin_l.scale = ws
-			wake_fin_r.scale = ws
 	if side_spray_l and side_spray_r:
 		side_spray_l.emitting = fast_skimming
 		side_spray_r.emitting = fast_skimming
@@ -878,7 +877,6 @@ func update_visual(dt: float, vel: Vector3, steer: float, grounded: bool, slammi
 	_boost_glow = maxf(0.0, _boost_glow - dt * 1.9)
 	_wobble_pulse = maxf(0.0, _wobble_pulse - dt * 0.18)
 	_ground_flat_cur = lerpf(_ground_flat_cur, 1.0 if grounded else 0.0, minf(1.0, dt * 12.0))
-	_slosh_cur = lerpf(_slosh_cur, steer, minf(1.0, dt * 10.0))
 
 	var wobble: float = 0.056 + speed_frac * 0.022 + (0.028 if in_water else 0.0) + (0.032 if slamming else 0.0) + absf(steer) * 0.024 + d_cl * 0.055 + _wobble_pulse
 	droplet_mat.set_shader_parameter("wobble_amp", clampf(wobble, 0.050, 0.145))
@@ -907,7 +905,14 @@ func update_visual(dt: float, vel: Vector3, steer: float, grounded: bool, slammi
 		fish_splash_particles.emitting = true
 		fish_leaped.emit()
 
-	var fish_y: float = sin(_swim_time * 0.65) * 0.045
+	# Internal fluid inertia: 3D fish lags & banks gently inside the water shell during carves, landings & water ripples!
+	var target_fx: float = clampf(-_slosh_cur * 0.22, -0.28, 0.28)
+	var target_fy: float = clampf(-accel_vec.y * 0.0045, -0.16, 0.16)
+	_fish_lag_vx += ((target_fx - _fish_lag_x) * 85.0 - _fish_lag_vx * 6.2) * dt
+	_fish_lag_x = clampf(_fish_lag_x + _fish_lag_vx * dt, -0.32, 0.32)
+	_fish_lag_vy += ((target_fy - _fish_lag_y) * 90.0 - _fish_lag_vy * 6.5) * dt
+	_fish_lag_y = clampf(_fish_lag_y + _fish_lag_vy * dt, -0.22, 0.22)
+	var fish_y: float = sin(_swim_time * 0.65) * 0.045 + _fish_lag_y
 	var fish_pitch: float = clampf(vel.y * 0.020, -0.35, 0.35) if not grounded else 0.0
 	var tail_freq: float = 1.0
 	if _hop_active:
@@ -930,7 +935,7 @@ func update_visual(dt: float, vel: Vector3, steer: float, grounded: bool, slammi
 			fish_pitch = cos(_hop_t * PI) * 1.15
 			tail_freq = 2.1
 
-	fish_root.position = Vector3(0.0, fish_y, 0.0)
+	fish_root.position = Vector3(_fish_lag_x, fish_y, 0.0)
 	fish_root.rotation = Vector3(fish_pitch, -steer * 0.30, -steer * 0.36)
 	var wag: float = sin(_swim_time * tail_freq)
 	fish_body_pivot.rotation.y = wag * 0.16
@@ -952,10 +957,6 @@ func trigger_crash_splatter() -> void:
 		side_spray_l.emitting = false
 	if side_spray_r != null:
 		side_spray_r.emitting = false
-	if wake_fin_l != null:
-		wake_fin_l.visible = false
-	if wake_fin_r != null:
-		wake_fin_r.visible = false
 	if splatter_particles != null:
 		splatter_particles.restart()
 		splatter_particles.emitting = true
@@ -997,3 +998,21 @@ func update_flop(dt: float, ground_y: float) -> void:
 		)
 	if fish_tail_pivot != null:
 		fish_tail_pivot.rotation.y = sin(_flop_t * 34.0) * 0.72
+
+func trigger_water_splash(intensity: float = 1.0) -> void:
+	var s: float = clampf(intensity, 0.45, 1.4)
+	_scale_vel += Vector3(2.2 * s, -3.4 * s, 2.0 * s)
+	_wobble_pulse = minf(0.13, _wobble_pulse + 0.075 * s)
+	if landing_splash_particles:
+		landing_splash_particles.restart()
+		landing_splash_particles.emitting = true
+	if burst_particles:
+		burst_particles.restart()
+		burst_particles.emitting = true
+
+func trigger_ice_sparkle() -> void:
+	_boost_glow = 1.0
+	_wobble_pulse = 0.06
+	if burst_particles:
+		burst_particles.restart()
+		burst_particles.emitting = true

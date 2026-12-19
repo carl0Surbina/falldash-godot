@@ -148,6 +148,50 @@ func _build_horizon_landmarks() -> void:
 
 		_turbines.append(hub)
 
+	# 2b. Bright sunlit Frutiger Aero cumulus clouds & floating translucent crystal eco-globes on the horizon!
+	var cloud_mat := StandardMaterial3D.new()
+	cloud_mat.albedo_color = Color(0.98, 0.99, 1.0, 0.92)
+	cloud_mat.emission_enabled = true
+	cloud_mat.emission = Color(0.92, 0.97, 1.0)
+	cloud_mat.emission_energy_multiplier = 0.32
+	cloud_mat.roughness = 0.95
+	var cloud_sp := SphereMesh.new()
+	cloud_sp.radial_segments = 10
+	cloud_sp.rings = 6
+	var cloud_clusters: Array = [
+		Vector3(-190.0, 72.0, -760.0),
+		Vector3(-75.0, 96.0, -820.0),
+		Vector3(85.0, 88.0, -800.0),
+		Vector3(210.0, 68.0, -740.0),
+	]
+	for cc in cloud_clusters:
+		for pf in range(4):
+			var cm := MeshInstance3D.new()
+			cm.mesh = cloud_sp
+			cm.material_override = cloud_mat
+			cm.position = cc + Vector3((float(pf) - 1.5) * 26.0, sin(float(pf) * 1.4) * 9.0, cos(float(pf)) * 8.0)
+			cm.scale = Vector3(36.0 + float(pf % 2) * 12.0, 18.0 + float(pf % 3) * 5.0, 22.0)
+			cm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_horizon_rig.add_child(cm)
+
+	# Subtle translucent floating crystal eco-globes beside the skyline
+	var globe_sp := SphereMesh.new()
+	globe_sp.radius = 18.0
+	globe_sp.height = 36.0
+	globe_sp.radial_segments = 14
+	globe_sp.rings = 10
+	var globe_mat := ShaderMaterial.new()
+	globe_mat.shader = load("res://shaders/soap_bubble.gdshader")
+	globe_mat.set_shader_parameter("tint_shift", 0.6)
+	for gx in [-165.0, 175.0]:
+		var gl := MeshInstance3D.new()
+		gl.mesh = globe_sp
+		gl.material_override = globe_mat
+		gl.position = Vector3(gx, 42.0, -770.0)
+		gl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_horizon_rig.add_child(gl)
+
+
 func _build_ambient_bubbles() -> void:
 	_bubble_root = Node3D.new()
 	add_child(_bubble_root)
@@ -170,6 +214,17 @@ func _build_ambient_bubbles() -> void:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var rad: float = rng.randf_range(0.42, 1.25)
 		mi.scale = Vector3.ONE * rad
+		if i % 2 == 0:
+			var fish_cols: Array = [
+				[Color(1.0, 0.44, 0.06), Color(1.0, 0.96, 0.92)],
+				[Color(1.0, 0.88, 0.12), Color(1.0, 0.96, 0.55)],
+				[Color(0.12, 0.48, 0.98), Color(1.0, 0.86, 0.12)],
+				[Color(0.98, 0.30, 0.45), Color(0.98, 0.78, 0.30)],
+			]
+			var fc: Array = fish_cols[(i / 2) % fish_cols.size()]
+			var tf := _make_mini_tropical_fish(fc[0], fc[1])
+			tf.rotation.y = rng.randf_range(-1.2, 1.2)
+			mi.add_child(tf)
 		_bubble_root.add_child(mi)
 
 		_bubbles.append({
@@ -211,3 +266,43 @@ func update_skyline(dt: float, player_pos: Vector3, course_center_x: float) -> v
 		node.global_position = bp
 		node.visible = vis > 0.03
 		node.scale = Vector3.ONE * base_r * maxf(vis, 0.001)
+
+
+func _make_mini_tropical_fish(col_body: Color, col_fin: Color) -> Node3D:
+	var root := Node3D.new()
+	var bmat := StandardMaterial3D.new()
+	bmat.albedo_color = col_body
+	bmat.emission_enabled = true
+	bmat.emission = col_body
+	bmat.emission_energy_multiplier = 0.35
+	bmat.roughness = 0.25
+
+	var fmat := StandardMaterial3D.new()
+	fmat.albedo_color = col_fin
+	fmat.emission_enabled = true
+	fmat.emission = col_fin
+	fmat.emission_energy_multiplier = 0.30
+	fmat.roughness = 0.3
+
+	var body := MeshInstance3D.new()
+	var bsp := SphereMesh.new()
+	bsp.radius = 0.24
+	bsp.height = 0.36
+	bsp.radial_segments = 8
+	bsp.rings = 5
+	body.mesh = bsp
+	body.scale = Vector3(0.55, 0.85, 1.45)
+	body.material_override = bmat
+	body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(body)
+
+	var tail := MeshInstance3D.new()
+	var tp := PrismMesh.new()
+	tp.size = Vector3(0.08, 0.30, 0.26)
+	tail.mesh = tp
+	tail.material_override = fmat
+	tail.position = Vector3(0.0, 0.0, 0.36)
+	tail.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+	tail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(tail)
+	return root
