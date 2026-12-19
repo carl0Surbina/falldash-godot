@@ -31,6 +31,7 @@ func _ready() -> void:
 		"fish_leap": "res://assets/audio/fish_leap.ogg",
 		"fish_reentry": "res://assets/audio/fish_reentry.ogg",
 		"biome_gate": "res://assets/audio/biome_gate.ogg",
+		"ui_bubble_pop": "res://assets/audio/ui_bubble_pop.ogg",
 	}
 	for k in files.keys():
 		var path: String = str(files[k])
@@ -229,3 +230,6 @@ func play_water_splash(intensity: float = 1.0) -> void:
 func play_ice_sparkle() -> void:
 	play_sfx("bubble2", -5.0, 1.35, 1.55)
 	play_sfx("bubble1", -6.5, 1.48, 1.68)
+
+func play_bubble_pop() -> void:
+	play_sfx("ui_bubble_pop", -3.0, 0.96, 1.08)

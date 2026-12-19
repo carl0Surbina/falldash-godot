@@ -64,12 +64,12 @@ var _tail_dir_cur: Vector3 = Vector3(0.0, 0.25, 0.96).normalized()
 var _swim_time: float = 0.0
 var _air_osc_time: float = 0.0
 
-# High-air goldfish leap state (ONLY on genuine big air: air_time >= 0.45s AND height_above >= 8.5m!)
+# High-air goldfish leap state (ONLY on truly huge air: air_time >= 0.75s AND height_above >= 11.0m!)
 var _hop_active: bool = false
 var _hop_t: float = 0.0
 var _hop_cooldown: float = 0.0
 var _leaped_this_jump: bool = false
-const HOP_DURATION: float = 0.62
+const HOP_DURATION: float = 0.86
 var _preview_hop_t: float = -1.0
 
 func _ready() -> void:
@@ -80,13 +80,18 @@ func _ready() -> void:
 	# 1. Build opaque animated 3D goldfish FIRST (render_priority 0)
 	_build_goldfish()
 
-	# 2. Build transparent wobbly velocity-aligned teardrop shell (render_priority 1)
+	# 2. Build transparent wobbly round crystal water bubble shell (ZERO pointy tip, render_priority 1)
 	shell_pivot = Node3D.new()
 	center_pivot.add_child(shell_pivot)
 
 	droplet_mesh = MeshInstance3D.new()
-	droplet_mesh.mesh = _build_centered_teardrop_mesh(36, 28)
-	droplet_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var bubble_sp := SphereMesh.new()
+	bubble_sp.radius = 0.98
+	bubble_sp.height = 1.96
+	bubble_sp.radial_segments = 36
+	bubble_sp.rings = 24
+	droplet_mesh.mesh = bubble_sp
+	droplet_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	droplet_mat = ShaderMaterial.new()
 	droplet_mat.shader = load("res://shaders/water_droplet.gdshader")
@@ -94,13 +99,14 @@ func _ready() -> void:
 	droplet_mesh.material_override = droplet_mat
 	shell_pivot.add_child(droplet_mesh)
 
-	# 3. Soft radial contact shadow on ground below droplet
+	# 3. Ground-projected landing indicator pinned directly to terrain/water surface (top_level = true so it NEVER floats!)
 	shadow_mesh = MeshInstance3D.new()
 	var quad := QuadMesh.new()
-	quad.size = Vector2(2.6, 2.6)
+	quad.size = Vector2(2.75, 2.75)
 	quad.orientation = PlaneMesh.FACE_Y
 	shadow_mesh.mesh = quad
 	shadow_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	shadow_mesh.top_level = true
 	shadow_mat = ShaderMaterial.new()
 	shadow_mat.shader = load("res://shaders/contact_shadow.gdshader")
 	shadow_mesh.material_override = shadow_mat
@@ -287,14 +293,14 @@ func _rebuild_fish_mesh(fish_id: String) -> void:
 		cap.scale = Vector3(0.56, 0.42, 0.56)
 		fish_body_pivot.add_child(cap)
 	elif fish_id == "puffy_eye":
-		# Huge adorable translucent puffy water-filled bubble cheeks!
-		var puff_mat := _make_fish_mat(Color(1.0, 0.86, 0.62), 0.22, 0.08, 0.78)
+		# Iconic translucent pale-gold/aqua cheek sacs tucked cleanly BENEATH normal-sized sleek eyes!
+		var puff_mat := _make_fish_mat(Color(0.92, 0.94, 0.82), 0.24, 0.06, 0.70)
 		for side in [-1.0, 1.0]:
 			var puff := MeshInstance3D.new()
 			puff.mesh = sp
 			puff.material_override = puff_mat
-			puff.position = Vector3(side * 0.28, -0.02, -0.32)
-			puff.scale = Vector3(0.46, 0.44, 0.48)
+			puff.position = Vector3(side * 0.27, -0.085, -0.31)
+			puff.scale = Vector3(0.38, 0.34, 0.42)
 			fish_body_pivot.add_child(puff)
 	elif fish_id == "clownfish":
 		# Crisp white & black vertical clownfish bands!
@@ -323,27 +329,77 @@ func _rebuild_fish_mesh(fish_id: String) -> void:
 		pal.scale = Vector3(body_scale.x * 1.06, 0.44, 0.88)
 		fish_body_pivot.add_child(pal)
 
-	# Cute expressive eyes
-	var eye_sp := SphereMesh.new()
-	eye_sp.radius = 0.085 * eye_scale
-	eye_sp.height = 0.17 * eye_scale
-	var pup_sp := SphereMesh.new()
-	pup_sp.radius = 0.048 * eye_scale
-	pup_sp.height = 0.096 * eye_scale
-	var ex_off: float = body_scale.x * 0.30
-	for side in [-1.0, 1.0]:
-		var ew := MeshInstance3D.new()
-		ew.mesh = eye_sp
-		ew.material_override = eye_white_mat
-		ew.position = Vector3(side * ex_off, 0.10, -0.31)
-		fish_body_pivot.add_child(ew)
-		var ep := MeshInstance3D.new()
-		ep.mesh = pup_sp
-		ep.material_override = eye_black_mat
-		ep.position = Vector3(side * (ex_off + 0.045 * eye_scale), 0.10, -0.35)
-		fish_body_pivot.add_child(ep)
+	# Sleek, naturally proportioned fish eyes (with species-authentic Black Moor telescope sockets & Bubble-Eye cheek sacs!)
+	var ex_off: float = body_scale.x * 0.285
+	var iris_gold_mat := _make_fish_mat(Color(0.98, 0.88, 0.62), 0.14, 0.12)
+	var catchlight_mat := _make_fish_mat(Color(1.0, 1.0, 1.0), 0.45, 0.04)
+	if fish_id == "black_moor":
+		# Velvety jet-black protruding telescope eye-sockets with inset golden-amber iris ring & glossy dark pupil!
+		var sock_mat := _make_fish_mat(Color(0.06, 0.055, 0.08), 0.02, 0.36)
+		var amber_mat := _make_fish_mat(Color(0.94, 0.68, 0.20), 0.22, 0.12)
+		var sock_sp := SphereMesh.new()
+		sock_sp.radius = 0.082
+		sock_sp.height = 0.164
+		var iris_sp := SphereMesh.new()
+		iris_sp.radius = 0.054
+		iris_sp.height = 0.108
+		var pup_bm := SphereMesh.new()
+		pup_bm.radius = 0.040
+		pup_bm.height = 0.080
+		var glint_sp := SphereMesh.new()
+		glint_sp.radius = 0.015
+		glint_sp.height = 0.030
+		for side in [-1.0, 1.0]:
+			var sk := MeshInstance3D.new()
+			sk.mesh = sock_sp
+			sk.material_override = sock_mat
+			sk.scale = Vector3(1.18, 0.96, 1.06)
+			sk.position = Vector3(side * (ex_off + 0.042), 0.08, -0.29)
+			fish_body_pivot.add_child(sk)
+			var ir := MeshInstance3D.new()
+			ir.mesh = iris_sp
+			ir.material_override = amber_mat
+			ir.position = Vector3(side * (ex_off + 0.086), 0.08, -0.31)
+			fish_body_pivot.add_child(ir)
+			var ep := MeshInstance3D.new()
+			ep.mesh = pup_bm
+			ep.material_override = eye_black_mat
+			ep.position = Vector3(side * (ex_off + 0.104), 0.08, -0.322)
+			fish_body_pivot.add_child(ep)
+			var gl := MeshInstance3D.new()
+			gl.mesh = glint_sp
+			gl.material_override = catchlight_mat
+			gl.position = Vector3(side * (ex_off + 0.118), 0.098, -0.338)
+			fish_body_pivot.add_child(gl)
+	else:
+		# Sleek, smaller, naturally proportioned eyes seated cleanly into the head
+		var iris_sp := SphereMesh.new()
+		iris_sp.radius = 0.052
+		iris_sp.height = 0.104
+		var pup_sp := SphereMesh.new()
+		pup_sp.radius = 0.036
+		pup_sp.height = 0.072
+		var glint_sp := SphereMesh.new()
+		glint_sp.radius = 0.014
+		glint_sp.height = 0.028
+		for side in [-1.0, 1.0]:
+			var ew := MeshInstance3D.new()
+			ew.mesh = iris_sp
+			ew.material_override = iris_gold_mat
+			ew.position = Vector3(side * (ex_off - 0.012), 0.085, -0.305)
+			fish_body_pivot.add_child(ew)
+			var ep := MeshInstance3D.new()
+			ep.mesh = pup_sp
+			ep.material_override = eye_black_mat
+			ep.position = Vector3(side * (ex_off + 0.016), 0.085, -0.328)
+			fish_body_pivot.add_child(ep)
+			var gl := MeshInstance3D.new()
+			gl.mesh = glint_sp
+			gl.material_override = catchlight_mat
+			gl.position = Vector3(side * (ex_off + 0.028), 0.100, -0.344)
+			fish_body_pivot.add_child(gl)
 
-	# Smooth curved ovoid fins
+	# Sleek curved dorsal & pectoral fins
 	var fin_oval := SphereMesh.new()
 	fin_oval.radius = 0.21
 	fin_oval.height = 0.42
@@ -353,8 +409,8 @@ func _rebuild_fish_mesh(fish_id: String) -> void:
 	var dorsal := MeshInstance3D.new()
 	dorsal.mesh = fin_oval
 	dorsal.material_override = fin_mat
-	dorsal.scale = dorsal_scale
-	dorsal.position = Vector3(0.0, 0.30, 0.04)
+	dorsal.scale = Vector3(0.06, dorsal_scale.y * 0.85, dorsal_scale.z * 0.92)
+	dorsal.position = Vector3(0.0, 0.29, 0.04)
 	dorsal.rotation_degrees = Vector3(-22.0, 0.0, 0.0)
 	fish_body_pivot.add_child(dorsal)
 
@@ -363,46 +419,43 @@ func _rebuild_fish_mesh(fish_id: String) -> void:
 		var ventral := MeshInstance3D.new()
 		ventral.mesh = fin_oval
 		ventral.material_override = tail_mat
-		ventral.scale = Vector3(0.12, 0.96, 1.48)
-		ventral.position = Vector3(0.0, -0.30, 0.08)
+		ventral.scale = Vector3(0.055, 0.92, 1.42)
+		ventral.position = Vector3(0.0, -0.29, 0.08)
 		ventral.rotation_degrees = Vector3(20.0, 0.0, 0.0)
 		fish_body_pivot.add_child(ventral)
 
 	fin_left = MeshInstance3D.new()
 	fin_left.mesh = fin_oval
 	fin_left.material_override = fin_mat
-	fin_left.scale = Vector3(0.13, 0.46, 0.88)
-	fin_left.position = Vector3(-ex_off - 0.03, -0.07, -0.10)
+	fin_left.scale = Vector3(0.065, 0.42, 0.84)
+	fin_left.position = Vector3(-ex_off - 0.02, -0.07, -0.10)
 	fin_left.rotation_degrees = Vector3(12.0, -34.0, 26.0)
 	fish_body_pivot.add_child(fin_left)
 
 	fin_right = MeshInstance3D.new()
 	fin_right.mesh = fin_oval
 	fin_right.material_override = fin_mat
-	fin_right.scale = Vector3(0.13, 0.46, 0.88)
-	fin_right.position = Vector3(ex_off + 0.03, -0.07, -0.10)
+	fin_right.scale = Vector3(0.065, 0.42, 0.84)
+	fin_right.position = Vector3(ex_off + 0.02, -0.07, -0.10)
 	fin_right.rotation_degrees = Vector3(12.0, 34.0, -26.0)
 	fish_body_pivot.add_child(fin_right)
 
+	# Sleek, paper-thin, properly oriented forked/flowing caudal tail fin (narrow at peduncle, flaring cleanly toward +Z rear!)
 	fish_tail_pivot = Node3D.new()
-	fish_tail_pivot.position = Vector3(0.0, 0.0, 0.34)
+	fish_tail_pivot.position = Vector3(0.0, 0.0, 0.36)
 	fish_body_pivot.add_child(fish_tail_pivot)
 
-	var tail_top := MeshInstance3D.new()
-	tail_top.mesh = fin_oval
-	tail_top.material_override = tail_mat
-	tail_top.scale = tail_scale
-	tail_top.position = Vector3(0.0, 0.145, 0.22)
-	tail_top.rotation_degrees = Vector3(32.0, 0.0, 0.0)
-	fish_tail_pivot.add_child(tail_top)
+	var tail_len: float = 0.50 * (tail_scale.z / 1.34)
+	var tail_h: float = 0.38 * (tail_scale.y / 0.62)
+	var fork_d: float = 0.28 if fish_id == "betta" else 0.40
+	var tail_fin_mat := _make_fish_mat(tail_col, 0.28, 0.18, 0.88, true)
+	var caudal := MeshInstance3D.new()
+	caudal.mesh = _build_caudal_fin_mesh(tail_len, tail_h, fork_d)
+	caudal.material_override = tail_fin_mat
+	fish_tail_pivot.add_child(caudal)
 
-	var tail_bot := MeshInstance3D.new()
-	tail_bot.mesh = fin_oval
-	tail_bot.material_override = tail_mat
-	tail_bot.scale = Vector3(tail_scale.x, tail_scale.y * 0.90, tail_scale.z * 0.92)
-	tail_bot.position = Vector3(0.0, -0.135, 0.21)
-	tail_bot.rotation_degrees = Vector3(-30.0, 0.0, 0.0)
-	fish_tail_pivot.add_child(tail_bot)
+	# Ensure ZERO fish sub-meshes cast harsh shadows onto the terrain!
+	_disable_shadows_recursive(fish_root)
 
 func _build_cherry_shrimp() -> void:
 	# Cute translucent coral-orange curved segmented cherry shrimp with whiskers & fan tail!
@@ -457,14 +510,64 @@ func _build_cherry_shrimp() -> void:
 	fish_tail_pivot = Node3D.new()
 	fish_tail_pivot.position = Vector3(0.0, -0.02, 0.44)
 	fish_body_pivot.add_child(fish_tail_pivot)
-	var fan := PrismMesh.new()
-	fan.size = Vector3(0.46, 0.30, 0.09)
 	var fan_m := MeshInstance3D.new()
-	fan_m.mesh = fan
+	fan_m.mesh = _build_caudal_fin_mesh(0.34, 0.24, 0.22)
 	fan_m.material_override = sh_mat
-	fan_m.position = Vector3(0.0, -0.02, 0.12)
-	fan_m.rotation = Vector3(-1.35, 0.0, 0.0)
+	fan_m.rotation = Vector3(0.0, 0.0, PI * 0.5)
 	fish_tail_pivot.add_child(fan_m)
+	_disable_shadows_recursive(fish_root)
+
+func _disable_shadows_recursive(n: Node) -> void:
+	if n is GeometryInstance3D:
+		(n as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for ch in n.get_children():
+		_disable_shadows_recursive(ch)
+
+func _build_caudal_fin_mesh(fin_len: float, fin_half_h: float, fork_depth: float) -> ArrayMesh:
+	# Sleek, paper-thin, properly oriented forked caudal fin:
+	# Narrow at z=0.0 peduncle, flaring smoothly outward vertically toward +Z rear with a crisp V-notch!
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var cols: int = 8
+	var rows: int = 6
+	var grid: Array = []
+	for ir in range(rows + 1):
+		var v: float = float(ir) / float(rows) # 0.0 = peduncle front, 1.0 = trailing edge
+		var row_pts: Array = []
+		for ic in range(cols + 1):
+			var u: float = float(ic) / float(cols) * 2.0 - 1.0 # -1.0 bottom lobe .. +1.0 top lobe
+			# Smooth flare envelope from narrow peduncle (0.14) to full vertical lobe height (1.0)
+			var flare: float = lerpf(0.14, 1.0, pow(v, 0.72))
+			var y: float = u * fin_half_h * flare
+			# Graceful V-notch indentation in center at rear (+Z)
+			var notch: float = (1.0 - pow(absf(u), 1.35)) * fork_depth * fin_len * pow(v, 1.4)
+			# Slight graceful rear sweep at lobe tips
+			var tip_curve: float = pow(absf(u), 2.2) * 0.08 * fin_len * v
+			var z: float = v * fin_len - notch + tip_curve
+			# Paper-thin organic gentle S-camber (wafer-thin, never puffy!)
+			var x: float = sin(v * PI * 0.85) * 0.012 * (1.0 - absf(u) * 0.4)
+			row_pts.append(Vector3(x, y, z))
+		grid.append(row_pts)
+
+	for ir in range(rows):
+		for ic in range(cols):
+			var a: Vector3 = grid[ir][ic]
+			var b: Vector3 = grid[ir + 1][ic]
+			var c: Vector3 = grid[ir + 1][ic + 1]
+			var d: Vector3 = grid[ir][ic + 1]
+			var ua := Vector2(float(ir) / float(rows), float(ic) / float(cols))
+			var ub := Vector2(float(ir + 1) / float(rows), float(ic) / float(cols))
+			var uc := Vector2(float(ir + 1) / float(rows), float(ic + 1) / float(cols))
+			var ud := Vector2(float(ir) / float(rows), float(ic + 1) / float(cols))
+			st.set_normal(Vector3.RIGHT)
+			st.set_uv(ua); st.add_vertex(a)
+			st.set_uv(ub); st.add_vertex(b)
+			st.set_uv(uc); st.add_vertex(c)
+			st.set_uv(ua); st.add_vertex(a)
+			st.set_uv(uc); st.add_vertex(c)
+			st.set_uv(ud); st.add_vertex(d)
+	st.generate_normals()
+	return st.commit()
 
 func _teardrop_radius(t: float) -> float:
 	# Rounded-nose water teardrop profile (hemispherical front, tapered tail).
@@ -789,7 +892,7 @@ func _align_y_to(dir: Vector3) -> Basis:
 	var fwd_v: Vector3 = up_v.cross(right_v).normalized()
 	return Basis(right_v, up_v, fwd_v).orthonormalized()
 
-func update_visual(dt: float, vel: Vector3, steer: float, grounded: bool, slamming: bool, in_water: bool, ground_y: float, invuln_blink: bool = false, air_time: float = 0.0, fast_skimming: bool = false, dissolve_pct: float = 0.0) -> void:
+func update_visual(dt: float, vel: Vector3, steer: float, grounded: bool, slamming: bool, in_water: bool, ground_y: float, invuln_blink: bool = false, air_time: float = 0.0, fast_skimming: bool = false, dissolve_pct: float = 0.0, ground_normal: Vector3 = Vector3.UP) -> void:
 	var speed: float = maxf(8.0, Vector2(vel.x, vel.z).length())
 	var height_above: float = maxf(0.0, global_position.y - ground_y)
 
@@ -816,9 +919,9 @@ func update_visual(dt: float, vel: Vector3, steer: float, grounded: bool, slammi
 	_slosh_vel += slosh_force * dt
 	_slosh_cur = clampf(_slosh_cur + _slosh_vel * dt, -1.5, 1.5)
 
-	# Visible liquid turn bank + dynamic spring slosh lean
-	var bank_basis := Basis(Vector3.FORWARD, -_slosh_cur * 0.30)
-	shell_pivot.basis = (aligned * bank_basis).orthonormalized()
+	# Clean upright round water bubble with lively steer turn-bank & vertical velocity pitch lean (zero pointy tip!)
+	var vel_pitch: float = clampf(vel.y * 0.012, -0.22, 0.22)
+	shell_pivot.basis = (Basis(Vector3.RIGHT, vel_pitch) * Basis(Vector3.FORWARD, -_slosh_cur * 0.26)).orthonormalized()
 
 	# 2. Truly fluid, bouncy underdamped harmonic spring squash & stretch!
 	var speed_frac: float = clampf((speed - 14.0) / 42.0, 0.0, 1.0)
@@ -859,10 +962,18 @@ func update_visual(dt: float, vel: Vector3, steer: float, grounded: bool, slammi
 	shell_pivot.scale = Vector3(_scale_cur.x * d_xz, _scale_cur.y * d_y, _scale_cur.z * d_xz)
 	var base_y: float = 0.84 if in_water else (0.88 if grounded else 0.96)
 	center_pivot.position.y = lerpf(base_y, 0.46, d_cl)
-	if shadow_mat:
-		shadow_mat.set_shader_parameter("in_water", 1.0 if in_water else 0.0)
 	if droplet_mesh:
-		droplet_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if in_water else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		droplet_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if shadow_mesh != null:
+		var nrm: Vector3 = Vector3.UP if in_water else ground_normal.normalized()
+		shadow_mesh.global_position = Vector3(global_position.x, ground_y + (0.04 if in_water else 0.05), global_position.z)
+		var sh_basis: Basis = _align_y_to(nrm)
+		var air_01: float = clampf((height_above - 0.55) / 10.0, 0.0, 1.0)
+		var sh_scale: float = lerpf(1.0, 1.38, air_01) * lerpf(1.0, 0.55, d_cl)
+		shadow_mesh.global_transform = Transform3D(sh_basis.scaled(Vector3(sh_scale, 1.0, sh_scale)), shadow_mesh.global_position)
+		if shadow_mat:
+			shadow_mat.set_shader_parameter("in_water", 1.0 if in_water else 0.0)
+			shadow_mat.set_shader_parameter("airborne_01", air_01)
 	center_pivot.visible = (not invuln_blink) or ((int(Time.get_ticks_msec() / 70) % 2) == 0)
 
 	# Twin V-shaped side wake waves & outward side spray when fast-skimming a river!
@@ -893,14 +1004,14 @@ func update_visual(dt: float, vel: Vector3, steer: float, grounded: bool, slammi
 	if _preview_hop_t >= 0.0:
 		_hop_active = true
 		_hop_t = _preview_hop_t
-	elif not _hop_active and not grounded and not slamming and not _leaped_this_jump and air_time >= 0.45 and height_above >= 8.5 and _hop_cooldown <= 0.0:
+	elif not _hop_active and not grounded and not slamming and not _leaped_this_jump and air_time >= 0.75 and height_above >= 11.0 and vel.y > -6.5 and _hop_cooldown <= 0.0:
 		_hop_active = true
 		_leaped_this_jump = true
 		_hop_t = 0.0
-		_hop_cooldown = 2.4
-		# Exit impulse + radial crown splash burst!
-		_scale_vel += Vector3(-1.4, 2.6, -1.4)
-		_wobble_pulse = 0.09
+		_hop_cooldown = 3.5
+		# Exit impulse + outward ripple wobble + radial crown splash burst!
+		_scale_vel += Vector3(-1.6, 2.9, -1.6)
+		_wobble_pulse = 0.11
 		fish_splash_particles.restart()
 		fish_splash_particles.emitting = true
 		fish_leaped.emit()
@@ -912,8 +1023,12 @@ func update_visual(dt: float, vel: Vector3, steer: float, grounded: bool, slammi
 	_fish_lag_x = clampf(_fish_lag_x + _fish_lag_vx * dt, -0.32, 0.32)
 	_fish_lag_vy += ((target_fy - _fish_lag_y) * 90.0 - _fish_lag_vy * 6.5) * dt
 	_fish_lag_y = clampf(_fish_lag_y + _fish_lag_vy * dt, -0.22, 0.22)
+	var fish_x: float = _fish_lag_x
 	var fish_y: float = sin(_swim_time * 0.65) * 0.045 + _fish_lag_y
+	var fish_z: float = 0.0
 	var fish_pitch: float = clampf(vel.y * 0.020, -0.35, 0.35) if not grounded else 0.0
+	var fish_yaw: float = -steer * 0.30
+	var fish_roll: float = -steer * 0.36
 	var tail_freq: float = 1.0
 	if _hop_active:
 		if _preview_hop_t < 0.0:
@@ -921,22 +1036,30 @@ func update_visual(dt: float, vel: Vector3, steer: float, grounded: bool, slammi
 		if _hop_t >= 1.0:
 			_hop_active = false
 			_hop_t = 0.0
-			# Re-entry splash burst + juicy liquid jiggle impulse!
-			_scale_cur = Vector3(1.26, 0.76, 1.24)
-			_scale_vel = Vector3(-2.0, 4.2, -1.8)
-			_wobble_pulse = 0.11
+			# Re-entry sparkling water-plunge burst + juicy squash-wobble pulse on droplet!
+			_scale_cur = Vector3(1.28, 0.74, 1.26)
+			_scale_vel = Vector3(-2.2, 4.6, -2.0)
+			_wobble_pulse = 0.13
 			fish_splash_particles.restart()
 			fish_splash_particles.emitting = true
 			fish_reentered.emit()
 		else:
-			# Energetic dolphin-style leap (~2.0m above droplet!) with snappy launch & nose-first dive back in!
-			var arc: float = sin(_hop_t * PI)
-			fish_y = 2.05 * pow(arc, 0.85)
-			fish_pitch = cos(_hop_t * PI) * 1.15
-			tail_freq = 2.1
+			# Graceful dolphin-style acrobatic arc: nose-up +48 deg launch -> ~1.50m parabolic apex with side-bank & playful twist -> nose-down -48 deg dive!
+			var p: float = clampf(_hop_t, 0.0, 1.0)
+			var parab: float = 4.0 * p * (1.0 - p)
+			fish_y = 1.50 * pow(parab, 0.88)
+			# Subtle graceful side-bank curve & forward dolphin arc
+			fish_x = _fish_lag_x + sin(p * PI) * 0.24
+			fish_z = -sin(p * PI) * 0.22
+			# Clean nose-up (+48 deg = +0.84 rad) at launch -> level at apex -> nose-down (-48 deg = -0.84 rad) on re-entry
+			fish_pitch = lerpf(0.84, -0.84, smoothstep(0.0, 1.0, p))
+			# Joyful barrel-twist / side-bank shimmer around apex!
+			fish_roll = -steer * 0.20 + sin(p * TAU) * 0.42
+			fish_yaw = -steer * 0.20 + cos(p * PI) * 0.16
+			tail_freq = 2.6
 
-	fish_root.position = Vector3(_fish_lag_x, fish_y, 0.0)
-	fish_root.rotation = Vector3(fish_pitch, -steer * 0.30, -steer * 0.36)
+	fish_root.position = Vector3(fish_x, fish_y, fish_z)
+	fish_root.rotation = Vector3(fish_pitch, fish_yaw, fish_roll)
 	var wag: float = sin(_swim_time * tail_freq)
 	fish_body_pivot.rotation.y = wag * 0.16
 	fish_tail_pivot.rotation.y = -wag * 0.56

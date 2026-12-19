@@ -5,11 +5,19 @@ var _horizon_rig: Node3D
 var _turbines: Array[Node3D] = []
 var _bubbles: Array[Dictionary] = []
 var _bubble_root: Node3D
+var _airbus: Node3D
+var _airbus_t: float = 0.0
+var _airbus_interval: float = 30.0
+var _airbus_active: bool = false
+var _airbus_dir: float = 1.0
+var _butterflies: Array[Dictionary] = []
 var _time: float = 0.0
 
 func _ready() -> void:
 	_build_horizon_landmarks()
 	_build_ambient_bubbles()
+	_build_airbus_jet()
+	_build_butterflies()
 
 func _build_horizon_landmarks() -> void:
 	_horizon_rig = Node3D.new()
@@ -204,7 +212,8 @@ func _build_ambient_bubbles() -> void:
 
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 200707
-	for i in range(32):
+	# Rarer magical sky-fish bubbles (~2 rare fish-globes + 8 subtle clear soap bubbles, never cluttered!)
+	for i in range(10):
 		var mi := MeshInstance3D.new()
 		mi.mesh = b_mesh
 		var mat := ShaderMaterial.new()
@@ -212,29 +221,30 @@ func _build_ambient_bubbles() -> void:
 		mat.set_shader_parameter("tint_shift", rng.randf_range(0.0, TAU))
 		mi.material_override = mat
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var rad: float = rng.randf_range(0.42, 1.25)
+		var is_fish: bool = (i == 0 or i == 5)
+		var rad: float = rng.randf_range(0.95, 1.38) if is_fish else rng.randf_range(0.38, 0.85)
 		mi.scale = Vector3.ONE * rad
-		if i % 2 == 0:
+		if is_fish:
 			var fish_cols: Array = [
 				[Color(1.0, 0.44, 0.06), Color(1.0, 0.96, 0.92)],
-				[Color(1.0, 0.88, 0.12), Color(1.0, 0.96, 0.55)],
-				[Color(0.12, 0.48, 0.98), Color(1.0, 0.86, 0.12)],
-				[Color(0.98, 0.30, 0.45), Color(0.98, 0.78, 0.30)],
+				[Color(0.12, 0.56, 0.98), Color(1.0, 0.86, 0.14)],
 			]
-			var fc: Array = fish_cols[(i / 2) % fish_cols.size()]
+			var fc: Array = fish_cols[0 if i == 0 else 1]
 			var tf := _make_mini_tropical_fish(fc[0], fc[1])
-			tf.rotation.y = rng.randf_range(-1.2, 1.2)
+			tf.rotation.y = rng.randf_range(-0.9, 0.9)
 			mi.add_child(tf)
 		_bubble_root.add_child(mi)
 
 		_bubbles.append({
 			"node": mi,
-			"ox": rng.randf_range(-32.0, 32.0),
-			"oy": rng.randf_range(4.2, 16.0),
-			"oz": rng.randf_range(-92.0, -18.0),
+			"ox": rng.randf_range(-38.0, 38.0),
+			"oy": rng.randf_range(6.5, 19.0),
+			"oz": rng.randf_range(-115.0, -32.0),
 			"phase": rng.randf_range(0.0, TAU),
-			"speed": rng.randf_range(0.7, 1.5),
+			"speed": rng.randf_range(0.55, 1.15),
 			"radius": rad,
+			"is_fish": is_fish,
+			"chunk_gate": i * 3,
 		})
 
 func update_skyline(dt: float, player_pos: Vector3, course_center_x: float) -> void:
@@ -263,9 +273,177 @@ func update_skyline(dt: float, player_pos: Vector3, course_center_x: float) -> v
 		var vis: float = smoothstep(12.0, 17.0, d_cam)
 		if d_player < 13.0:
 			vis = minf(vis, smoothstep(7.0, 13.0, d_player))
+		if bool(b.get("is_fish", false)):
+			var chunk_num: int = int(floor(maxf(0.0, -player_pos.z) / 56.0))
+			var gate: int = int(b.get("chunk_gate", 0))
+			if ((chunk_num + gate) % 6) != 0:
+				vis = 0.0
 		node.global_position = bp
 		node.visible = vis > 0.03
 		node.scale = Vector3.ONE * base_r * maxf(vis, 0.001)
+
+
+
+	# Update high-altitude Frutiger Aero Airbus jet (glides across the high blue sky every ~25-38s!)
+	if _airbus != null:
+		_airbus_t += dt
+		if not _airbus_active:
+			if _airbus_t >= _airbus_interval:
+				_airbus_active = true
+				_airbus_t = 0.0
+				_airbus_dir = 1.0 if (randi() % 2 == 0) else -1.0
+				_airbus.visible = true
+		else:
+			var dur: float = 22.0
+			var u: float = _airbus_t / dur
+			if u >= 1.0:
+				_airbus_active = false
+				_airbus_t = 0.0
+				_airbus_interval = randf_range(26.0, 38.0)
+				_airbus.visible = false
+			else:
+				var ax: float = course_center_x + lerpf(-260.0, 260.0, u) * _airbus_dir
+				var ay: float = player_pos.y + 88.0 + sin(u * PI) * 8.0
+				var az: float = player_pos.z - 285.0
+				_airbus.global_position = Vector3(ax, ay, az)
+				_airbus.rotation = Vector3(0.04, PI * 0.5 if _airbus_dir > 0.0 else -PI * 0.5, -0.05 * _airbus_dir)
+
+	# Update recycled pool of 4 pastel/aqua butterflies fluttering rarely over sunlit meadow patches!
+	for bf in _butterflies:
+		var bnode := bf["node"] as Node3D
+		var wl := bf["wl"] as Node3D
+		var wr := bf["wr"] as Node3D
+		var ph: float = float(bf["phase"])
+		var flap: float = sin(_time * 16.0 + ph) * 0.92
+		wl.rotation.z = flap
+		wr.rotation.z = -flap
+		var chunk_num: int = int(floor(maxf(0.0, -player_pos.z) / 56.0))
+		var show_bf: bool = ((chunk_num + int(bf["gate"])) % 4) == 0
+		bnode.visible = show_bf
+		if show_bf:
+			var fx: float = course_center_x + float(bf["ox"]) + sin(_time * 1.3 + ph) * 3.8
+			var fy: float = player_pos.y + float(bf["oy"]) + sin(_time * 2.8 + ph) * 0.65
+			var fz: float = player_pos.z + float(bf["oz"]) + cos(_time * 0.9 + ph) * 2.5
+			bnode.global_position = Vector3(fx, fy, fz)
+			bnode.rotation.y = sin(_time * 1.1 + ph) * 0.8
+
+
+func _build_airbus_jet() -> void:
+	# Real CC0 passenger airliner (OpenGameArt "Jet airplane" by weirdybeardyman) with a
+	# Frutiger Aero white + sky-blue + emerald livery, plus soft twin contrail ribbons.
+	_airbus = Node3D.new()
+	_airbus.name = "FrutigerAirbusJet"
+	_airbus.visible = false
+	add_child(_airbus)
+
+	var jet_path := "res://assets/models/airliner_jet.glb"
+	if ResourceLoader.exists(jet_path):
+		var ps := load(jet_path) as PackedScene
+		if ps != null:
+			var jet := ps.instantiate() as Node3D
+			jet.name = "AirlinerModel"
+			# Model length ~19.9 along Z, nose toward +Z. Scale for high-altitude readability.
+			jet.scale = Vector3.ONE * 1.55
+			_airbus.add_child(jet)
+			_brighten_jet(jet)
+
+	# Soft translucent twin white contrail ribbons trailing cleanly behind the wings (-Z)!
+	var cmat := StandardMaterial3D.new()
+	cmat.albedo_color = Color(1.0, 1.0, 1.0, 0.46)
+	cmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	cmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var trail_m := QuadMesh.new()
+	trail_m.size = Vector2(1.3, 78.0)
+	trail_m.orientation = PlaneMesh.FACE_Y
+	for side in [-1.0, 1.0]:
+		var tr := MeshInstance3D.new()
+		tr.mesh = trail_m
+		tr.position = Vector3(side * 4.6, -0.6, -52.0)
+		tr.material_override = cmat
+		tr.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_airbus.add_child(tr)
+
+	# Start first pass after ~12s so players enjoy seeing it early!
+	_airbus_interval = 12.0
+
+
+func _brighten_jet(node: Node) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if mi.mesh:
+			for s in range(mi.mesh.get_surface_count()):
+				var mat := mi.get_active_material(s)
+				if mat is BaseMaterial3D:
+					var dup := (mat as BaseMaterial3D).duplicate() as BaseMaterial3D
+					dup.metallic = 0.0
+					dup.roughness = 0.55
+					dup.emission_enabled = true
+					if dup.albedo_texture != null:
+						dup.emission_texture = dup.albedo_texture
+						dup.emission = Color(1, 1, 1)
+					else:
+						dup.emission = dup.albedo_color
+					dup.emission_energy_multiplier = 0.28
+					mi.set_surface_override_material(s, dup)
+	for c in node.get_children():
+		_brighten_jet(c)
+
+
+func _build_butterflies() -> void:
+	# Recycled pool of 4 lightweight pastel/aqua fluttering butterflies!
+	var cols := [
+		Color(0.50, 0.92, 1.0),
+		Color(0.32, 0.96, 0.86),
+		Color(1.0, 0.92, 0.42),
+		Color(0.76, 0.86, 1.0),
+	]
+	var wing_q := QuadMesh.new()
+	wing_q.size = Vector2(0.36, 0.28)
+	wing_q.orientation = PlaneMesh.FACE_Y
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4242
+	for i in range(4):
+		var root := Node3D.new()
+		root.visible = false
+		add_child(root)
+		var wmat := StandardMaterial3D.new()
+		wmat.albedo_color = cols[i % cols.size()]
+		wmat.emission_enabled = true
+		wmat.emission = cols[i % cols.size()]
+		wmat.emission_energy_multiplier = 0.45
+		wmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		wmat.roughness = 0.35
+
+		var wl := Node3D.new()
+		var ml := MeshInstance3D.new()
+		ml.mesh = wing_q
+		ml.position = Vector3(-0.18, 0.0, 0.0)
+		ml.material_override = wmat
+		ml.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		wl.add_child(ml)
+		root.add_child(wl)
+
+		var wr := Node3D.new()
+		var mr := MeshInstance3D.new()
+		mr.mesh = wing_q
+		mr.position = Vector3(0.18, 0.0, 0.0)
+		mr.material_override = wmat
+		mr.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		wr.add_child(mr)
+		root.add_child(wr)
+
+		_butterflies.append({
+			"node": root,
+			"wl": wl,
+			"wr": wr,
+			"ox": rng.randf_range(-16.0, 16.0),
+			"oy": rng.randf_range(1.6, 4.2),
+			"oz": rng.randf_range(-38.0, -14.0),
+			"phase": rng.randf_range(0.0, TAU),
+			"gate": i,
+		})
 
 
 func _make_mini_tropical_fish(col_body: Color, col_fin: Color) -> Node3D:

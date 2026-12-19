@@ -8,3 +8,5 @@
 keystore.env
 previews/
 verify_v*.png
+verify_*.png
+tools/

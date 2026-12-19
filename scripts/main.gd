@@ -132,6 +132,7 @@ var _hp: int = BASE__max_hp
 var _selected_fish: String = "gary"
 var _prism_shields: int = 0
 var _tutorial_seen: bool = false
+var _pre_tutorial_state: String = ""
 var _fov_kick: float = 0.0
 var _crash_timer: float = 0.0
 var _grass_squash: float = 0.0
@@ -270,14 +271,23 @@ func _setup_nodes() -> void:
 	hud = GameHUD.new()
 	hud.play_pressed.connect(_start_new_run)
 	hud.pause_pressed.connect(_on_pause)
+	hud.bubble_pop_sfx.connect(func() -> void: audio.play_bubble_pop())
 	hud.resume_pressed.connect(_on_resume)
 	hud.restart_pressed.connect(_start_new_run)
 	hud.perk_selected.connect(_on_perk_selected)
 	hud.music_toggled.connect(func(on: bool) -> void: audio.set_music_enabled(on))
 	hud.tilt_sensitivity_changed.connect(func(_v: float) -> void: _save_settings())
+	hud.control_settings_changed.connect(func() -> void: _save_settings())
 	hud.tutorial_dismissed.connect(func() -> void:
 		_tutorial_seen = true
 		_save_settings()
+		if _state == "tutorial":
+			var resume_to: String = _pre_tutorial_state if _pre_tutorial_state != "" else "play"
+			_pre_tutorial_state = ""
+			_state = resume_to
+			if _state == "play":
+				hud.show_gameplay()
+				audio.set_bgm_ducked(false)
 	)
 	hud.fish_selected.connect(_on_fish_selected)
 	hud.switch_fish_pressed.connect(_on_switch_fish_pressed)
@@ -433,7 +443,11 @@ func _load_fish_pref() -> void:
 		_selected_fish = str(cfg.get_value("player", "fish_id", "gary"))
 		_tutorial_seen = bool(cfg.get_value("player", "tutorial_seen", false))
 		if hud:
-			hud.set_tilt_sensitivity(float(cfg.get_value("player", "tilt_sensitivity", 1.15)))
+			hud.set_tilt_sensitivity(float(cfg.get_value("player", "tilt_sensitivity", 1.25)))
+			hud.set_control_settings(
+				str(cfg.get_value("player", "control_mode", "tilt")),
+				bool(cfg.get_value("player", "invert_tilt", false))
+			)
 
 func _save_settings() -> void:
 	var cfg := ConfigFile.new()
@@ -441,6 +455,8 @@ func _save_settings() -> void:
 	cfg.set_value("player", "tutorial_seen", _tutorial_seen)
 	if hud:
 		cfg.set_value("player", "tilt_sensitivity", hud.tilt_sensitivity)
+		cfg.set_value("player", "control_mode", hud.control_mode)
+		cfg.set_value("player", "invert_tilt", hud.invert_tilt)
 	cfg.save(SETTINGS_PATH)
 
 func _on_fish_selected(fish_id: String) -> void:
@@ -462,9 +478,7 @@ func _start_new_run() -> void:
 	_hp = BASE__max_hp
 	_prism_shields = 0
 	_fov_kick = 0.0
-	hud.calibrate_tilt()
-	if not _tutorial_seen and _screenshot_path == "":
-		hud.show_tutorial()
+	hud.calibrate_tilt(false)
 	_invuln_timer = 0.0
 	_crash_timer = 0.0
 	_grass_squash = 0.0
@@ -512,8 +526,16 @@ func _begin_stage(stage_num: int) -> void:
 
 	hud.set_abilities(bool(_stats["has_jump"]), bool(_stats["has_dash"]))
 	hud.update_hearts(_hp, _max_hp)
-	hud.show_gameplay()
-	_state = "play"
+	if not _tutorial_seen and _screenshot_path == "":
+		_pre_tutorial_state = "play"
+		_state = "tutorial"
+		hud.set_hud_visible(true)
+		hud.show_tutorial()
+		audio.set_bgm_ducked(true)
+		audio.update_continuous_loops(0.1, 0.0, false, false, false)
+	else:
+		hud.show_gameplay()
+		_state = "play"
 
 func _on_pause() -> void:
 	if _state == "play":
@@ -552,7 +574,11 @@ func _process(delta: float) -> void:
 		_update_attract(dt)
 	elif _state == "crashing":
 		_update_crashing(dt)
+	elif _state == "tutorial":
+		audio.update_continuous_loops(dt, 0.0, false, false, false)
 	elif _state == "play":
+		if hud._tutorial_panel and hud._tutorial_panel.visible:
+			return
 		if _screenshot_path != "":
 			droplet.global_position = _pos
 			droplet.update_visual(dt, _vel, 0.0, _grounded, false, course.is_in_water(_pos.x, _pos.y, _pos.z), course.surface_height_at(_pos.x, _pos.z), false)
@@ -583,7 +609,7 @@ func _update_attract(dt: float) -> void:
 	audio.update_continuous_loops(dt, 0.0, false, false, false)
 
 	droplet.global_position = Vector3(ax, ay, az)
-	droplet.update_visual(dt, Vector3(0.0, 0.0, -32.0), sin(_attract_d * 0.04) * 0.35, true, false, false, ay, false)
+	droplet.update_visual(dt, Vector3(0.0, 0.0, -32.0), sin(_attract_d * 0.04) * 0.35, true, false, false, ay, false, 0.0, false, 0.0, course.normal_at(ax, az))
 
 	var target_cam := Vector3(ax + sin(_attract_d * 0.02) * 3.0, ay + 6.4, az + 12.8)
 	var target_look := Vector3(course.center_x(_attract_d + 28.0), course.surface_height_at(ax, az - 28.0) + 2.4, az - 28.0)
@@ -676,7 +702,7 @@ func _update_gameplay(dt: float) -> void:
 	skyline.update_skyline(dt, _pos, course.center_x(-_pos.z))
 	var gy: float = course.surface_height_at(_pos.x, _pos.z)
 	droplet.global_position = _pos
-	droplet.update_visual(dt, _vel, steer, _grounded, _slamming, _in_water, gy, _invuln_timer > 0.0, _air_time, _fast_skimming, _dissolve_pct)
+	droplet.update_visual(dt, _vel, steer, _grounded, _slamming, _in_water, gy, _invuln_timer > 0.0, _air_time, _fast_skimming, _dissolve_pct, Vector3.UP if _in_water else course.normal_at(_pos.x, _pos.z))
 
 	var items: Dictionary = course.animate_items(dt, _pos, float(_stats["magnet"]))
 	var c_gain: int = int(items["coins"])

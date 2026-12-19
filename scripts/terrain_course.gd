@@ -33,6 +33,26 @@ var _blade_mat: ShaderMaterial
 var _blade_mesh: ArrayMesh
 var _boulder_mat: ShaderMaterial
 var _boulder_mesh: ArrayMesh
+var _palm_trunk_mesh: ArrayMesh
+var _palm_trunk_mat: StandardMaterial3D
+var _palm_crown_mesh: ArrayMesh
+var _palm_frond_mat: ShaderMaterial
+var _ramp_rock_mesh: ArrayMesh
+var _ramp_rock_mat: StandardMaterial3D
+var _root_ramp_mesh: ArrayMesh
+var _root_ramp_mat: StandardMaterial3D
+var _flower_mesh: ArrayMesh
+var _flower_mat: StandardMaterial3D
+var _fern_mesh: ArrayMesh
+var _fern_mat: StandardMaterial3D
+var _sunflower_mesh: ArrayMesh
+var _sunflower_mat: StandardMaterial3D
+# Real CC0 / credited GLB prop meshes (see assets/models/CREDITS.md). Never procedural props.
+var _glb_palm_meshes: Array[Mesh] = []
+var _glb_flower_meshes: Array[Mesh] = []
+var _glb_sunflower_mesh: Mesh
+var _glb_ramp_rock_mesh: Mesh
+var _glb_rock_meshes: Array[Mesh] = []
 var _water_mat: ShaderMaterial
 var _ring_mat: ShaderMaterial
 var _pickup_mat: ShaderMaterial
@@ -239,9 +259,7 @@ func _init_materials_and_assets() -> void:
 	_blade_mat.shader = load("res://shaders/grass_blade.gdshader")
 	_blade_mesh = _build_grass_cluster_mesh()
 
-	_boulder_mat = ShaderMaterial.new()
-	_boulder_mat.shader = load("res://shaders/mossy_rock.gdshader")
-	_boulder_mesh = _build_sculpted_boulder_mesh()
+	_load_glb_props()
 
 	_water_mat = ShaderMaterial.new()
 	_water_mat.shader = load("res://shaders/water_pool.gdshader")
@@ -284,6 +302,75 @@ func _init_materials_and_assets() -> void:
 			if s:
 				_tree_scenes.append(s)
 
+
+func _find_mesh_instance(n: Node) -> MeshInstance3D:
+	if n is MeshInstance3D and (n as MeshInstance3D).mesh != null:
+		return n as MeshInstance3D
+	for c in n.get_children():
+		var f := _find_mesh_instance(c)
+		if f != null:
+			return f
+	return null
+
+
+func _brighten_glb_material(src: Material, lift: float) -> Material:
+	# Keep the model's own texture/colors, but make it sunlit in GL Compatibility:
+	# no metallic darkening, soft roughness, gentle emission lift from its own albedo.
+	if src is BaseMaterial3D:
+		var m := (src as BaseMaterial3D).duplicate() as BaseMaterial3D
+		m.metallic = 0.0
+		m.metallic_specular = 0.25
+		m.roughness = maxf(m.roughness, 0.72)
+		if lift > 0.0:
+			m.emission_enabled = true
+			if src.resource_name.begins_with("Rocks"):
+				m.albedo_color = Color(0.66, 0.64, 0.58)
+			if m.albedo_texture != null:
+				m.emission_texture = m.albedo_texture
+				m.emission = Color(1, 1, 1)
+			else:
+				m.emission = m.albedo_color
+			m.emission_energy_multiplier = lift
+		return m
+	return src
+
+
+func _load_glb_mesh(path: String, lift: float) -> Mesh:
+	if not ResourceLoader.exists(path):
+		push_warning("Missing GLB prop: %s" % path)
+		return null
+	var ps := load(path) as PackedScene
+	if ps == null:
+		return null
+	var inst := ps.instantiate()
+	var mi := _find_mesh_instance(inst)
+	var mesh: Mesh = null
+	if mi != null:
+		mesh = mi.mesh.duplicate() as Mesh
+		for s in range(mesh.get_surface_count()):
+			var src: Material = mi.get_active_material(s)
+			mesh.surface_set_material(s, _brighten_glb_material(src, lift))
+	inst.free()
+	return mesh
+
+
+func _load_glb_props() -> void:
+	for p in ["palm_tree", "palm_tree_b", "palm_tree_c"]:
+		var m := _load_glb_mesh("res://assets/models/%s.glb" % p, 0.16)
+		if m != null:
+			_glb_palm_meshes.append(m)
+	for f in ["wildflowers_pink", "wildflowers_purple", "wildflowers_white", "wildflowers_yellow"]:
+		var fm := _load_glb_mesh("res://assets/models/%s.glb" % f, 0.22)
+		if fm != null:
+			_glb_flower_meshes.append(fm)
+	_glb_sunflower_mesh = _load_glb_mesh("res://assets/models/sunflower.glb", 0.20)
+	_glb_ramp_rock_mesh = _load_glb_mesh("res://assets/models/ramp_rock.glb", 0.30)
+	for r in ["stylized_rock_b", "stylized_rock_c", "ramp_rock"]:
+		var rm := _load_glb_mesh("res://assets/models/%s.glb" % r, 0.30)
+		if rm != null:
+			_glb_rock_meshes.append(rm)
+	print("GLB_PROPS_LOADED palms=%d flowers=%d sunflower=%s ramp=%s rocks=%d" % [_glb_palm_meshes.size(), _glb_flower_meshes.size(), str(_glb_sunflower_mesh != null), str(_glb_ramp_rock_mesh != null), _glb_rock_meshes.size()])
+
 func _init_containers() -> void:
 	_bands_root = Node3D.new()
 	_bands_root.name = "StreamedBands"
@@ -301,6 +388,8 @@ func _init_chunk_pool() -> void:
 		g_mmi.name = "Grass_%d" % i
 		g_mmi.material_override = _blade_mat
 		g_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		g_mmi.visibility_range_end = 138.0
+		g_mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.mesh = _blade_mesh
@@ -976,8 +1065,10 @@ func _compute_near_chunk_data(chunk_idx: int, gen: int) -> Dictionary:
 				continue
 			var wy: float = lerpf(lerpf(heights[v00], heights[v10], tx), lerpf(heights[v01], heights[v11], tx), tz) - 0.02
 			var yaw: float = rng.randf_range(0.0, TAU)
-			var sc_xz: float = rng.randf_range(0.95, 1.45)
-			var sc_y: float = rng.randf_range(0.85, 1.25)
+			var patch_wave: float = sin(wx * 0.085 + wz * 0.062) * cos(wx * 0.051 - wz * 0.093)
+			var patch_01: float = clampf(patch_wave * 0.5 + 0.5, 0.0, 1.0)
+			var sc_xz: float = rng.randf_range(0.95, 1.42)
+			var sc_y: float = lerpf(0.74, 1.58, patch_01) * rng.randf_range(0.90, 1.10)
 			# Align tuft +Y to EXACT terrain surface normal so roots match terrain lighting 100% invisibly!
 			var ref_v := Vector3(cos(yaw), 0.0, sin(yaw))
 			var bx: Vector3 = ref_v.cross(sn).normalized() * sc_xz
@@ -1198,14 +1289,14 @@ func _spawn_band(band_idx: int, immediate_trees: bool = false) -> void:
 			var rx: float = cx + rside * rng.randf_range(9.5, 22.0)
 			var rz: float = -d - rng.randf_range(6.0, 18.0)
 			if not is_near_water(rx, rz, 6.5) and normal_at(rx, rz).y >= 0.82:
-				var rsc: float = rng.randf_range(1.5, 2.4)
+				var rsc: float = rng.randf_range(0.62, 0.98)
 				var rgy: float = height_at(rx, rz)
 				var rmi := MeshInstance3D.new()
-				rmi.mesh = _boulder_mesh
-				rmi.material_override = _boulder_mat
-				rmi.position = Vector3(rx, rgy - 0.22, rz)
-				rmi.rotation = Vector3(rng.randf_range(-0.08, 0.08), rng.randf_range(0.0, TAU), rng.randf_range(-0.08, 0.08))
-				rmi.scale = Vector3(rsc * 1.18, rsc * 0.82, rsc * 1.05)
+				if not _glb_rock_meshes.is_empty():
+					rmi.mesh = _glb_rock_meshes[rng.randi() % _glb_rock_meshes.size()]
+				rmi.position = Vector3(rx, rgy - 0.28, rz)
+				rmi.rotation = Vector3(rng.randf_range(-0.06, 0.06), rng.randf_range(0.0, TAU), rng.randf_range(-0.06, 0.06))
+				rmi.scale = Vector3(rsc * 1.12, rsc * 0.92, rsc * 1.05)
 				rmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 				root.add_child(rmi)
 				b_rideables.append({
@@ -1231,24 +1322,17 @@ func _spawn_band(band_idx: int, immediate_trees: bool = false) -> void:
 				_spawn_root_ramp_tree(root, Vector3(rcx0, rpy, rpz), b_rideables)
 		rp_d += rng.randf_range(76.0, 112.0)
 
-	# 2c. Swaying Frutiger Aero Palm Trees (abundant in Tropical Atoll & lining riverbanks in Aero Meadow!)
+	# 2c. Sculpted Curved Palm Trees via MultiMesh (ONLY on sandy riverbanks in Aero Meadow & coastal Tropical Atoll — NEVER on dry hillcrests or Alpine snow!)
 	var zone_b: int = int(floor(maxf(0.0, d_start) / ZONE_LEN)) % 4
 	if zone_b == 0 or zone_b == 1:
-		var palm_step: float = 28.0 if zone_b == 1 else 54.0
-		var pd0: float = maxf(44.0, d_start + 14.0)
-		while pd0 < d_end - 12.0:
-			for pside in [-1.0, 1.0]:
-				if zone_b == 0 and rng.randf() > 0.52:
-					continue
-				var px2: float = center_x(pd0) + pside * rng.randf_range(16.0, 32.0)
-				var pz2: float = -pd0 + rng.randf_range(-8.0, 8.0)
-				if not is_in_water(px2, height_at(px2, pz2), pz2) and normal_at(px2, pz2).y >= 0.74:
-					_spawn_palm_tree(root, Vector3(px2, height_at(px2, pz2) - 0.15, pz2), rng.randf_range(0.95, 1.38), rng)
-			pd0 += palm_step
+		_spawn_palms_band(root, d_start, d_end, zone_b, b_lagoons, rng)
 
-	# 2d. Lightweight Meadow Wildflower Patches (white daisies, sunny yellow blooms, sky-blue petals — 0 in Crystal Alpine!)
+	# 2d. Multi-Petal Wildflowers, Coastal Ferns & Rare Sunlit Sunflowers (0 in Crystal Alpine!)
 	if zone_b != 3:
 		_spawn_wildflowers_band(root, d_start, d_end, rng)
+		_spawn_coastal_ferns_band(root, d_start, d_end, zone_b, b_lagoons, rng)
+	if zone_b == 0:
+		_spawn_sunflowers_band(root, d_start, d_end, rng)
 
 	# 3. Boost rings (1-2 per band)
 	var rd: float = maxf(110.0, d_start + 55.0)
@@ -1525,200 +1609,583 @@ func animate_items(dt: float, player_pos: Vector3, magnet_radius: float) -> Dict
 	return {"coins": coins_gained, "ring": ring_hit}
 
 
+func _course_yaw_at(d: float) -> float:
+	var dx: float = center_x(d + 8.0) - center_x(d - 8.0)
+	return atan2(dx, -16.0)
+
+
 func _spawn_ramp_rock(parent: Node3D, pos: Vector3, b_rideables: Array[Dictionary]) -> void:
-	# Smooth moss-topped angled wedge boulder with sunlit aqua-moss sheen (clearly rideable, never a hazard!)
-	var holder := Node3D.new()
-	holder.position = pos
-	parent.add_child(holder)
-
-	var wmat := StandardMaterial3D.new()
-	wmat.albedo_color = Color(0.44, 0.50, 0.46)
-	wmat.roughness = 0.72
-	var mmat := StandardMaterial3D.new()
-	mmat.albedo_color = Color(0.30, 0.76, 0.28)
-	mmat.emission_enabled = true
-	mmat.emission = Color(0.20, 0.65, 0.36)
-	mmat.emission_energy_multiplier = 0.16
-	mmat.roughness = 0.48
-
-	# Sculpted rising river-boulder ramp (3 organic overlapping smooth stones sloping up toward -Z)
-	var stones := [
-		[Vector3(0.0, 0.35, 2.2), Vector3(2.8, 0.65, 2.6)],
-		[Vector3(0.0, 0.80, 0.1), Vector3(2.6, 1.05, 2.8)],
-		[Vector3(0.0, 1.25, -2.0), Vector3(2.4, 1.35, 2.5)],
-	]
-	for st in stones:
-		var sm := SphereMesh.new()
-		sm.radial_segments = 12
-		sm.rings = 8
-		sm.radius = 1.0
-		sm.height = 2.0
-		var mi := MeshInstance3D.new()
-		mi.mesh = sm
-		mi.material_override = wmat
-		mi.position = st[0]
-		mi.scale = st[1]
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		holder.add_child(mi)
-		# Lush sunlit moss cap hugging top of each stone
-		var moss := MeshInstance3D.new()
-		moss.mesh = sm
-		moss.material_override = mmat
-		moss.position = st[0] + Vector3(0.0, st[1].y * 0.42, 0.0)
-		moss.scale = Vector3(st[1].x * 0.92, st[1].y * 0.48, st[1].z * 0.92)
-		moss.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		holder.add_child(moss)
+	# Real CC0 Quaternius mossy stylized rock, sunlit, aligned with the downhill racing line (-Z forward).
+	var mi := MeshInstance3D.new()
+	mi.mesh = _glb_ramp_rock_mesh
+	mi.position = Vector3(pos.x, pos.y - 0.55, pos.z)
+	mi.rotation = Vector3(deg_to_rad(-14.0), _course_yaw_at(-pos.z), 0.0)
+	mi.scale = Vector3(1.05, 0.78, 1.35)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	mi.visibility_range_end = 250.0
+	parent.add_child(mi)
 
 	b_rideables.append({
 		"x": pos.x, "z": pos.z,
-		"top_y": pos.y + 1.55,
-		"radius": 3.6,
-		"launch_vy": 14.8,
-		"launch_boost": 7.5,
+		"top_y": pos.y + 1.65,
+		"radius": 3.8,
+		"launch_vy": 15.2,
+		"launch_boost": 8.0,
 		"kind": "ramp_rock",
 		"is_ramp": true,
 	})
 
+
 func _spawn_root_ramp_tree(parent: Node3D, pos: Vector3, b_rideables: Array[Dictionary]) -> void:
-	# Arched mossy fallen trunk / sweeping curved root-ramp angled along the course!
-	var holder := Node3D.new()
-	holder.position = pos
-	parent.add_child(holder)
-
-	var bark := StandardMaterial3D.new()
-	bark.albedo_color = Color(0.46, 0.32, 0.20)
-	bark.roughness = 0.78
-	var moss := StandardMaterial3D.new()
-	moss.albedo_color = Color(0.30, 0.74, 0.30)
-	moss.emission_enabled = true
-	moss.emission = Color(0.22, 0.66, 0.36)
-	moss.emission_energy_multiplier = 0.20
-	moss.roughness = 0.52
-
-	var segs: int = 4
-	for i in range(segs):
-		var t: float = float(i) / float(segs - 1)
-		var cyl := CylinderMesh.new()
-		cyl.bottom_radius = lerpf(1.05, 0.62, t)
-		cyl.top_radius = lerpf(0.92, 0.48, t)
-		cyl.height = 2.6
-		cyl.radial_segments = 8
-		var seg := MeshInstance3D.new()
-		seg.mesh = cyl
-		seg.material_override = bark if (i % 2 == 0) else moss
-		seg.position = Vector3(0.0, 0.35 + t * 2.15, 3.0 - t * 6.4)
-		seg.rotation_degrees = Vector3(-72.0 + t * 14.0, 0.0, 0.0)
-		seg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		holder.add_child(seg)
+	# Real CC0 stylized mossy rock slab replacing the old procedural root-ramp, aligned downhill.
+	var mi := MeshInstance3D.new()
+	if _glb_rock_meshes.size() > 1:
+		mi.mesh = _glb_rock_meshes[1]
+	else:
+		mi.mesh = _glb_ramp_rock_mesh
+	mi.position = Vector3(pos.x, pos.y - 0.62, pos.z)
+	mi.rotation = Vector3(deg_to_rad(-16.0), _course_yaw_at(-pos.z) + 0.35, 0.0)
+	mi.scale = Vector3(1.15, 0.72, 1.55)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	mi.visibility_range_end = 250.0
+	parent.add_child(mi)
 
 	b_rideables.append({
 		"x": pos.x, "z": pos.z,
-		"top_y": pos.y + 1.85,
-		"radius": 3.4,
-		"launch_vy": 15.8,
-		"launch_boost": 8.5,
+		"top_y": pos.y + 1.90,
+		"radius": 3.5,
+		"launch_vy": 16.0,
+		"launch_boost": 8.8,
 		"kind": "root_ramp",
 		"is_ramp": true,
 	})
 
-func _spawn_palm_tree(parent: Node3D, pos: Vector3, sc: float, rng: RandomNumberGenerator) -> void:
-	var holder := Node3D.new()
-	holder.position = pos
-	holder.rotation.y = rng.randf_range(0.0, TAU)
-	parent.add_child(holder)
 
-	var trunk_mat := StandardMaterial3D.new()
-	trunk_mat.albedo_color = Color(0.56, 0.40, 0.24)
-	trunk_mat.roughness = 0.78
-	var frond_mat := StandardMaterial3D.new()
-	frond_mat.albedo_color = Color(0.24, 0.70, 0.24)
-	frond_mat.emission_enabled = true
-	frond_mat.emission = Color(0.16, 0.52, 0.16)
-	frond_mat.emission_energy_multiplier = 0.16
-	frond_mat.roughness = 0.45
-	frond_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+func _spawn_palms_band(parent: Node3D, d_start: float, d_end: float, zone_b: int, b_lagoons: Array[Dictionary], rng: RandomNumberGenerator) -> void:
+	# Smart spawning via MultiMeshInstance3D:
+	# - Aero Meadow (zone 0): ONLY on sandy riverbanks right beside rivers (NEVER on dry hillcrests!)
+	# - Tropical Atoll (zone 1): riverbanks + sunlit coastal flanks clear of the main downhill racing line!
+	var xforms: Array[Transform3D] = []
 
-	# Graceful curved segmented palm trunk
-	var cur := Vector3.ZERO
-	var lean_dir: float = rng.randf_range(0.18, 0.34)
-	for i in range(5):
-		var t: float = float(i) / 4.0
-		var seg_h: float = 1.9 * sc
-		var cyl := CylinderMesh.new()
-		cyl.bottom_radius = lerpf(0.36, 0.18, t) * sc
-		cyl.top_radius = lerpf(0.30, 0.15, t) * sc
-		cyl.height = seg_h
-		cyl.radial_segments = 7
-		var sm := MeshInstance3D.new()
-		sm.mesh = cyl
-		sm.material_override = trunk_mat
-		var tilt: float = lean_dir * (0.4 + t * 0.9)
-		sm.position = cur + Vector3(sin(tilt) * seg_h * 0.5, cos(tilt) * seg_h * 0.5, 0.0)
-		sm.rotation.z = -tilt
-		sm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		holder.add_child(sm)
-		cur += Vector3(sin(tilt) * seg_h * 0.92, cos(tilt) * seg_h * 0.92, 0.0)
+	# 1. Riverbank palms directly along sandy shorelines of rivers in this band!
+	for r in b_lagoons:
+		var cx_r: float = float(r["cx"])
+		for side_z in [-1.0, 1.0]:
+			for k in range(6):
+				var ox: float = rng.randf_range(-42.0, 42.0)
+				var px: float = cx_r + ox
+				var rcz: float = _river_center_z(r, px)
+				var hw: float = _river_half_width(r, px)
+				var pz: float = rcz + side_z * (hw + rng.randf_range(3.2, 8.8))
+				var pd: float = -pz
+				if absf(px - center_x(pd)) < 11.5:
+					continue
+				var py: float = height_at(px, pz)
+				if is_in_water(px, py, pz) or normal_at(px, pz).y < 0.72:
+					continue
+				var sc: float = rng.randf_range(1.45, 2.05)
+				var yaw: float = rng.randf_range(0.0, TAU)
+				xforms.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(px, py - 0.18, pz)))
 
-	# 7 lush arching tropical palm fronds radiating from crown
-	var frond_mesh := QuadMesh.new()
-	frond_mesh.size = Vector2(1.15 * sc, 4.4 * sc)
-	for fi in range(7):
-		var ang: float = float(fi) / 7.0 * TAU + rng.randf_range(-0.15, 0.15)
-		var fm := MeshInstance3D.new()
-		fm.mesh = frond_mesh
-		fm.material_override = frond_mat
-		fm.position = cur + Vector3(cos(ang) * 1.65 * sc, -0.15 * sc, sin(ang) * 1.65 * sc)
-		fm.rotation = Vector3(-1.12, -ang + PI * 0.5, 0.0)
-		fm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		holder.add_child(fm)
+	# 2. Tropical Atoll coastal corridor palms (zone 1 only!)
+	if zone_b == 1:
+		var pd0: float = maxf(44.0, d_start + 14.0)
+		while pd0 < d_end - 12.0:
+			for pside in [-1.0, 1.0]:
+				var px2: float = center_x(pd0) + pside * rng.randf_range(15.5, 32.0)
+				var pz2: float = -pd0 + rng.randf_range(-8.0, 8.0)
+				var py2: float = height_at(px2, pz2)
+				if not is_in_water(px2, py2, pz2) and normal_at(px2, pz2).y >= 0.74:
+					var sc2: float = rng.randf_range(1.50, 2.10)
+					var yaw2: float = rng.randf_range(0.0, TAU)
+					xforms.append(Transform3D(Basis(Vector3.UP, yaw2).scaled(Vector3.ONE * sc2), Vector3(px2, py2 - 0.18, pz2)))
+			pd0 += 30.0
+
+	if xforms.is_empty():
+		return
+
+	if _glb_palm_meshes.is_empty():
+		return
+	var buckets: Array[Array] = []
+	for _v in range(_glb_palm_meshes.size()):
+		buckets.append([])
+	for i in range(xforms.size()):
+		buckets[i % _glb_palm_meshes.size()].append(xforms[i])
+	for v in range(_glb_palm_meshes.size()):
+		var items: Array = buckets[v]
+		if items.is_empty():
+			continue
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = _glb_palm_meshes[v]
+		mm.instance_count = items.size()
+		for i in range(items.size()):
+			mm.set_instance_transform(i, items[i])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		mmi.visibility_range_end = 270.0
+		parent.add_child(mmi)
+
 
 func _spawn_wildflowers_band(parent: Node3D, d_start: float, d_end: float, rng: RandomNumberGenerator) -> void:
-	# Lightweight single MultiMeshInstance3D per 240m band (white daisies, sunny yellow blooms, sky-blue petals!)
-	var count_max: int = 110
-	var sp := SphereMesh.new()
-	sp.radius = 0.22
-	sp.height = 0.14
-	sp.radial_segments = 6
-	sp.rings = 4
-	var fmat := StandardMaterial3D.new()
-	fmat.vertex_color_use_as_albedo = true
-	fmat.roughness = 0.55
-	fmat.emission_enabled = true
-	fmat.emission = Color(0.85, 0.88, 0.82)
-	fmat.emission_energy_multiplier = 0.18
-	sp.material = fmat
-
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.use_colors = true
-	mm.mesh = sp
-	mm.instance_count = count_max
-
-	var palette: Array[Color] = [
-		Color(1.0, 0.99, 0.96),
-		Color(1.0, 0.90, 0.24),
-		Color(0.56, 0.86, 1.0),
-		Color(1.0, 0.74, 0.84),
-	]
+	# Real CC0 Quaternius wildflower clusters, one MultiMeshInstance3D per variant per band (clear of sand/water/snow!)
+	if _glb_flower_meshes.is_empty():
+		return
+	var count_max: int = 64
+	var buckets: Array[Array] = []
+	for _v in range(_glb_flower_meshes.size()):
+		buckets.append([])
 	var placed: int = 0
 	for _i in range(count_max * 2):
 		if placed >= count_max:
 			break
 		var fd: float = rng.randf_range(d_start + 6.0, d_end - 6.0)
-		var fx: float = center_x(fd) + rng.randf_range(-30.0, 30.0)
+		var fx: float = center_x(fd) + rng.randf_range(-28.0, 28.0)
 		var fz: float = -fd
-		if is_near_water(fx, fz, 7.5):
+		if is_near_water(fx, fz, 9.5):
 			continue
-		if normal_at(fx, fz).y < 0.78:
+		var sn: Vector3 = normal_at(fx, fz)
+		if sn.y < 0.78:
 			continue
-		var fy: float = height_at(fx, fz) + rng.randf_range(0.32, 0.48)
-		var sc: float = rng.randf_range(0.75, 1.35)
-		mm.set_instance_transform(placed, Transform3D(Basis().scaled(Vector3(sc, sc * 0.7, sc)), Vector3(fx, fy, fz)))
-		mm.set_instance_color(placed, palette[placed % palette.size()])
+		var fy: float = height_at(fx, fz) - 0.03
+		var sc: float = rng.randf_range(0.62, 0.98)
+		var yaw: float = rng.randf_range(0.0, TAU)
+		buckets[placed % _glb_flower_meshes.size()].append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(fx, fy, fz)))
 		placed += 1
+	for v in range(_glb_flower_meshes.size()):
+		var items: Array = buckets[v]
+		if items.is_empty():
+			continue
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = _glb_flower_meshes[v]
+		mm.instance_count = items.size()
+		for i in range(items.size()):
+			mm.set_instance_transform(i, items[i])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.visibility_range_end = 135.0
+		mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		parent.add_child(mmi)
 
-	mm.visible_instance_count = placed
+
+func _spawn_coastal_ferns_band(parent: Node3D, d_start: float, d_end: float, zone_b: int, b_lagoons: Array[Dictionary], rng: RandomNumberGenerator) -> void:
+	# Procedural fern props retired (standing rule: real sourced models only).
+	if _fern_mesh == null:
+		return
+	# Arched coastal fern tufts tucked near riverbanks & Tropical Atoll palms/rocks!
+	var xforms: Array[Transform3D] = []
+	for r in b_lagoons:
+		var cx_r: float = float(r["cx"])
+		for side_z in [-1.0, 1.0]:
+			for _k in range(10):
+				var px: float = cx_r + rng.randf_range(-38.0, 38.0)
+				var rcz: float = _river_center_z(r, px)
+				var hw: float = _river_half_width(r, px)
+				var pz: float = rcz + side_z * (hw + rng.randf_range(2.6, 9.5))
+				var py: float = height_at(px, pz)
+				if is_in_water(px, py, pz) or normal_at(px, pz).y < 0.74:
+					continue
+				var sc: float = rng.randf_range(0.75, 1.35)
+				xforms.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3.ONE * sc), Vector3(px, py - 0.04, pz)))
+
+	if zone_b == 1:
+		for _j in range(28):
+			var fd: float = rng.randf_range(d_start + 8.0, d_end - 8.0)
+			var side: float = -1.0 if rng.randf() < 0.5 else 1.0
+			var fx: float = center_x(fd) + side * rng.randf_range(12.0, 30.0)
+			var fz: float = -fd
+			var fy: float = height_at(fx, fz)
+			if is_in_water(fx, fy, fz) or normal_at(fx, fz).y < 0.76:
+				continue
+			var sc2: float = rng.randf_range(0.85, 1.45)
+			xforms.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3.ONE * sc2), Vector3(fx, fy - 0.04, fz)))
+
+	if xforms.is_empty():
+		return
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = _fern_mesh
+	mm.instance_count = xforms.size()
+	for i in range(xforms.size()):
+		mm.set_instance_transform(i, xforms[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.material_override = _fern_mat
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.visibility_range_end = 140.0
+	mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	parent.add_child(mmi)
+
+
+func _spawn_sunflowers_band(parent: Node3D, d_start: float, d_end: float, rng: RandomNumberGenerator) -> void:
+	# Rare, tall, cheerful sunlit 3D sunflowers popping up occasionally in Aero Meadow patches!
+	var xforms: Array[Transform3D] = []
+	for _i in range(7):
+		var fd: float = rng.randf_range(d_start + 14.0, d_end - 14.0)
+		var side: float = -1.0 if rng.randf() < 0.5 else 1.0
+		var fx: float = center_x(fd) + side * rng.randf_range(10.5, 24.0)
+		var fz: float = -fd
+		if is_near_water(fx, fz, 11.0) or normal_at(fx, fz).y < 0.80:
+			continue
+		var fy: float = height_at(fx, fz) - 0.04
+		var sc: float = rng.randf_range(1.45, 1.95)
+		# Face flower head generally toward camera (+Z) with charming slight random tilt!
+		var yaw: float = rng.randf_range(-0.55, 0.55)
+		xforms.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(fx, fy, fz)))
+
+	if xforms.is_empty():
+		return
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	if _glb_sunflower_mesh == null:
+		return
+	mm.mesh = _glb_sunflower_mesh
+	mm.instance_count = xforms.size()
+	for i in range(xforms.size()):
+		mm.set_instance_transform(i, xforms[i])
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = mm
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.visibility_range_end = 185.0
+	mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	parent.add_child(mmi)
+
+
+# === SCULPTED ORGANIC 3D PROP MESH BUILDERS (SurfaceTool, built once at init) ===
+
+func _palm_trunk_point(t: float) -> Vector3:
+	# Graceful leaning curved tropical palm trunk (height ~9.2m, gentle S-lean)
+	var h: float = t * 9.2
+	var lean_x: float = sin(t * PI * 0.65) * 1.95
+	var lean_z: float = pow(t, 1.6) * 0.45
+	return Vector3(lean_x, h, lean_z)
+
+
+func _build_sculpted_palm_trunk_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rings: int = 12
+	var segs: int = 10
+	var ring_verts: Array = []
+
+	for ir in range(rings + 1):
+		var t: float = float(ir) / float(rings)
+		var c: Vector3 = _palm_trunk_point(t)
+		var c_next: Vector3 = _palm_trunk_point(minf(1.0, t + 0.02))
+		var c_prev: Vector3 = _palm_trunk_point(maxf(0.0, t - 0.02))
+		var tangent: Vector3 = (c_next - c_prev).normalized()
+		var side_v: Vector3 = tangent.cross(Vector3.BACK).normalized()
+		var fwd_v: Vector3 = side_v.cross(tangent).normalized()
+		# Flared root base tapering smoothly to slender crown neck + subtle ring-scar ridges
+		var flare: float = exp(-t * 9.0) * 0.16
+		var ridge: float = sin(t * TAU * 11.0) * 0.015
+		var rad: float = lerpf(0.36, 0.15, pow(t, 0.78)) + flare + ridge
+		var pts: Array = []
+		for ic in range(segs + 1):
+			var u: float = float(ic) / float(segs)
+			var ang: float = u * TAU
+			var nrm: Vector3 = (side_v * cos(ang) + fwd_v * sin(ang)).normalized()
+			pts.append([c + nrm * rad, nrm, Vector2(u * 2.0, t * 5.0)])
+		ring_verts.append(pts)
+
+	for ir in range(rings):
+		for ic in range(segs):
+			var a = ring_verts[ir][ic]
+			var b = ring_verts[ir][ic + 1]
+			var c = ring_verts[ir + 1][ic + 1]
+			var d = ring_verts[ir + 1][ic]
+			st.set_normal(a[1]); st.set_uv(a[2]); st.add_vertex(a[0])
+			st.set_normal(b[1]); st.set_uv(b[2]); st.add_vertex(b[0])
+			st.set_normal(c[1]); st.set_uv(c[2]); st.add_vertex(c[0])
+			st.set_normal(a[1]); st.set_uv(a[2]); st.add_vertex(a[0])
+			st.set_normal(c[1]); st.set_uv(c[2]); st.add_vertex(c[0])
+			st.set_normal(d[1]); st.set_uv(d[2]); st.add_vertex(d[0])
+
+	# Cluster of 3 sculpted coconuts tucked beneath the crown!
+	var crown: Vector3 = _palm_trunk_point(1.0)
+	for k in range(3):
+		var ang: float = float(k) / 3.0 * TAU + 0.4
+		var cc: Vector3 = crown + Vector3(cos(ang) * 0.28, -0.26, sin(ang) * 0.28)
+		_append_sphere_to_st(st, cc, Vector3(0.22, 0.26, 0.22), 7, 5, Vector2(0.5, 0.5))
+
+	return st.commit()
+
+
+func _build_sculpted_palm_crown_mesh() -> ArrayMesh:
+	# 9 arching, curved, V-folded feathered tropical palm fronds radiating from crown!
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var crown: Vector3 = _palm_trunk_point(1.0) + Vector3(0.0, 0.08, 0.0)
+	var frond_count: int = 9
+	var segs: int = 7
+
+	for fi in range(frond_count):
+		var ang: float = float(fi) / float(frond_count) * TAU + (0.18 if fi % 2 == 0 else -0.14)
+		var dir := Vector3(cos(ang), 0.0, sin(ang))
+		var right := Vector3(-sin(ang), 0.0, cos(ang))
+		var flen: float = 4.5 if (fi % 2 == 0) else 3.9
+		var arch_up: float = 1.45 if (fi % 2 == 0) else 1.85
+		var droop: float = 2.65 if (fi % 2 == 0) else 1.95
+
+		# Build 3-column V-folded curved frond strip (left edge, center midrib, right edge)
+		var spine: Array = []
+		for s in range(segs + 1):
+			var v: float = float(s) / float(segs)
+			var dist: float = v * flen
+			var y_arc: float = sin(v * PI * 0.78) * arch_up - pow(v, 2.2) * droop
+			var width: float = sin(pow(v, 0.7) * PI) * 0.92
+			var center_p: Vector3 = crown + dir * dist + Vector3(0.0, y_arc, 0.0)
+			# Graceful V-fold droop along left & right frond leaflets!
+			var left_p: Vector3 = center_p - right * width + Vector3(0.0, -width * 0.30, 0.0)
+			var right_p: Vector3 = center_p + right * width + Vector3(0.0, -width * 0.30, 0.0)
+			spine.append([left_p, center_p, right_p, v])
+
+		for s in range(segs):
+			var r0 = spine[s]
+			var r1 = spine[s + 1]
+			# Left half quad
+			st.set_uv(Vector2(0.0, r0[3])); st.add_vertex(r0[0])
+			st.set_uv(Vector2(0.5, r0[3])); st.add_vertex(r0[1])
+			st.set_uv(Vector2(0.5, r1[3])); st.add_vertex(r1[1])
+			st.set_uv(Vector2(0.0, r0[3])); st.add_vertex(r0[0])
+			st.set_uv(Vector2(0.5, r1[3])); st.add_vertex(r1[1])
+			st.set_uv(Vector2(0.0, r1[3])); st.add_vertex(r1[0])
+			# Right half quad
+			st.set_uv(Vector2(0.5, r0[3])); st.add_vertex(r0[1])
+			st.set_uv(Vector2(1.0, r0[3])); st.add_vertex(r0[2])
+			st.set_uv(Vector2(1.0, r1[3])); st.add_vertex(r1[2])
+			st.set_uv(Vector2(0.5, r0[3])); st.add_vertex(r0[1])
+			st.set_uv(Vector2(1.0, r1[3])); st.add_vertex(r1[2])
+			st.set_uv(Vector2(0.5, r1[3])); st.add_vertex(r1[1])
+
+	st.generate_normals()
+	return st.commit()
+
+
+func _build_sculpted_ramp_rock_mesh() -> ArrayMesh:
+	# Sculpted beveled granite ramp wedge with smooth angled launch face (+Z approach -> -Z crest) + mossy top UV!
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var nx: int = 8
+	var nz: int = 10
+	var half_w: float = 2.85
+	var half_l: float = 3.60
+	var grid: Array = []
+
+	for iz in range(nz + 1):
+		var vz: float = float(iz) / float(nz) # 0 = +Z approach lip .. 1 = -Z drop-off back
+		var row: Array = []
+		for ix in range(nx + 1):
+			var ux: float = float(ix) / float(nx) * 2.0 - 1.0 # -1..+1 across width
+			# Smooth rounded boulder width profile (tapers naturally at ends)
+			var w_env: float = 0.78 + 0.22 * sin(vz * PI)
+			var x: float = ux * half_w * w_env
+			var z: float = lerpf(half_l, -half_l, vz)
+			# Smooth concave-to-launch ramp slope rising from 0.12m at +Z up to 1.85m near -Z, then beveled cliff drop!
+			var ramp_h: float
+			if vz < 0.80:
+				var u_r: float = vz / 0.80
+				ramp_h = 0.10 + pow(u_r, 1.35) * 1.82
+			else:
+				var u_b: float = (vz - 0.80) / 0.20
+				ramp_h = lerpf(1.92, -0.15, u_b * u_b)
+			# Beveled organic rock shoulders along left/right edges
+			var edge_drop: float = pow(absf(ux), 2.6) * 0.72
+			var facet: float = sin(ux * 5.2 + vz * 7.4) * 0.08 + cos(vz * 11.0 - ux * 3.6) * 0.05
+			var y: float = maxf(-0.22, ramp_h * (1.0 - edge_drop) + facet)
+			# UV.y < 0.40 maps to lush emerald moss cap on top launch deck; UV.y > 0.45 maps to granite rock sides!
+			var uv_y: float = clampf(0.18 + pow(absf(ux), 2.2) * 0.62 + (0.48 if vz > 0.82 else 0.0), 0.05, 0.96)
+			row.append([Vector3(x, y, z), Vector2((ux + 1.0) * 0.5, uv_y)])
+		grid.append(row)
+
+	for iz in range(nz):
+		for ix in range(nx):
+			var a = grid[iz][ix]
+			var b = grid[iz][ix + 1]
+			var c = grid[iz + 1][ix + 1]
+			var d = grid[iz + 1][ix]
+			st.set_uv(a[1]); st.add_vertex(a[0])
+			st.set_uv(b[1]); st.add_vertex(b[0])
+			st.set_uv(c[1]); st.add_vertex(c[0])
+			st.set_uv(a[1]); st.add_vertex(a[0])
+			st.set_uv(c[1]); st.add_vertex(c[0])
+			st.set_uv(d[1]); st.add_vertex(d[0])
+
+	st.generate_normals()
+	return st.commit()
+
+
+func _build_sculpted_root_ramp_mesh() -> ArrayMesh:
+	# Sculpted arched mossy fallen log / curved tree root aligned along -Z downhill!
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rings: int = 12
+	var segs: int = 10
+	var ring_verts: Array = []
+
+	for ir in range(rings + 1):
+		var t: float = float(ir) / float(rings) # 0 = +Z base root .. 1 = -Z raised launch tip
+		var z: float = lerpf(3.8, -3.6, t)
+		var y: float = 0.25 + pow(t, 1.15) * 1.95 + sin(t * PI) * 0.35
+		var x_sway: float = sin(t * PI) * 0.32
+		var c := Vector3(x_sway, y, z)
+		var flare: float = exp(-t * 6.5) * 0.38
+		var rad: float = lerpf(0.95, 0.46, t) + flare
+		var pts: Array = []
+		for ic in range(segs + 1):
+			var u: float = float(ic) / float(segs)
+			var ang: float = u * TAU
+			# Slight organic bark fluting & wider flat-ish launch top!
+			var flute: float = sin(ang * 5.0 + t * 4.0) * 0.05
+			var rx: float = cos(ang) * (rad * 1.25 + flute)
+			var ry: float = sin(ang) * (rad * 0.82 + flute)
+			var p := c + Vector3(rx, ry, 0.0)
+			# Put u=0.5 along top of log so mossy top strip in root_bark.png hugs the riding surface!
+			var uv_u: float = fmod(u + 0.25, 1.0)
+			pts.append([p, Vector2(uv_u, t * 2.5)])
+		ring_verts.append(pts)
+
+	for ir in range(rings):
+		for ic in range(segs):
+			var a = ring_verts[ir][ic]
+			var b = ring_verts[ir][ic + 1]
+			var c = ring_verts[ir + 1][ic + 1]
+			var d = ring_verts[ir + 1][ic]
+			st.set_uv(a[1]); st.add_vertex(a[0])
+			st.set_uv(b[1]); st.add_vertex(b[0])
+			st.set_uv(c[1]); st.add_vertex(c[0])
+			st.set_uv(a[1]); st.add_vertex(a[0])
+			st.set_uv(c[1]); st.add_vertex(c[0])
+			st.set_uv(d[1]); st.add_vertex(d[0])
+
+	st.generate_normals()
+	return st.commit()
+
+
+func _build_multipetal_flower_mesh() -> ArrayMesh:
+	# Low-poly 3D multi-petal wildflower cluster (3 blooms per tuft, 5 angled petals + sunny yellow center!)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var offsets := [
+		[Vector3(0.0, 0.34, 0.0), 1.0],
+		[Vector3(0.24, 0.26, 0.18), 0.78],
+		[Vector3(-0.22, 0.24, -0.16), 0.74],
+	]
+	for od in offsets:
+		var base_p: Vector3 = od[0]
+		var sc: float = float(od[1])
+		# Tiny green stem
+		st.set_color(Color(0.22, 0.72, 0.24))
+		st.add_vertex(Vector3(base_p.x - 0.025, 0.0, base_p.z))
+		st.add_vertex(Vector3(base_p.x + 0.025, 0.0, base_p.z))
+		st.add_vertex(base_p)
+		# 5 crisp angled petals (white vertex color so MultiMesh instance color tints each bloom!)
+		for p in range(5):
+			var a0: float = float(p) / 5.0 * TAU
+			var a1: float = a0 + 0.52
+			var a2: float = a0 - 0.52
+			var tip := base_p + Vector3(cos(a0) * 0.24 * sc, 0.06 * sc, sin(a0) * 0.24 * sc)
+			var lft := base_p + Vector3(cos(a2) * 0.11 * sc, 0.03 * sc, sin(a2) * 0.11 * sc)
+			var rgt := base_p + Vector3(cos(a1) * 0.11 * sc, 0.03 * sc, sin(a1) * 0.11 * sc)
+			st.set_color(Color(1.0, 1.0, 1.0))
+			st.add_vertex(base_p); st.add_vertex(lft); st.add_vertex(tip)
+			st.add_vertex(base_p); st.add_vertex(tip); st.add_vertex(rgt)
+		# Sunny golden pollen center
+		for p in range(5):
+			var a0: float = float(p) / 5.0 * TAU
+			var a1: float = float(p + 1) / 5.0 * TAU
+			st.set_color(Color(1.0, 0.86, 0.14))
+			st.add_vertex(base_p + Vector3(0.0, 0.055 * sc, 0.0))
+			st.add_vertex(base_p + Vector3(cos(a0) * 0.065 * sc, 0.03 * sc, sin(a0) * 0.065 * sc))
+			st.add_vertex(base_p + Vector3(cos(a1) * 0.065 * sc, 0.03 * sc, sin(a1) * 0.065 * sc))
+	st.generate_normals()
+	return st.commit()
+
+
+func _build_coastal_fern_mesh() -> ArrayMesh:
+	# 5 arching tropical coastal fern fronds radiating from center!
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(5):
+		var ang: float = float(i) / 5.0 * TAU + 0.2
+		var dir := Vector3(cos(ang), 0.0, sin(ang))
+		var rgt := Vector3(-sin(ang), 0.0, cos(ang))
+		var p0 := Vector3(0.0, 0.04, 0.0)
+		var p1 := dir * 0.55 + Vector3(0.0, 0.42, 0.0)
+		var p2 := dir * 1.15 + Vector3(0.0, 0.22, 0.0)
+		st.add_vertex(p0 - rgt * 0.08); st.add_vertex(p0 + rgt * 0.08); st.add_vertex(p1 + rgt * 0.24)
+		st.add_vertex(p0 - rgt * 0.08); st.add_vertex(p1 + rgt * 0.24); st.add_vertex(p1 - rgt * 0.24)
+		st.add_vertex(p1 - rgt * 0.24); st.add_vertex(p1 + rgt * 0.24); st.add_vertex(p2)
+	st.generate_normals()
+	return st.commit()
+
+
+func _build_sunflower_mesh() -> ArrayMesh:
+	# Tall, cheerful sunlit 3D Frutiger Aero sunflower (green stem + 2 leaves + warm brown seed disk + golden 10-petal ring!)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var stem_h: float = 2.15
+	# Crossed green stem + 2 broad leaves
+	var stem_c := Color(0.20, 0.72, 0.24)
+	for a_deg in [0.0, 90.0]:
+		var a: float = deg_to_rad(a_deg)
+		var r := Vector3(cos(a) * 0.07, 0.0, sin(a) * 0.07)
+		st.set_color(stem_c)
+		st.add_vertex(-r); st.add_vertex(r); st.add_vertex(Vector3(0.0, stem_h, 0.0) + r * 0.65)
+		st.add_vertex(-r); st.add_vertex(Vector3(0.0, stem_h, 0.0) + r * 0.65); st.add_vertex(Vector3(0.0, stem_h, 0.0) - r * 0.65)
+	for side in [-1.0, 1.0]:
+		var ly: float = 0.85 + (0.28 if side > 0.0 else 0.0)
+		st.set_color(Color(0.24, 0.78, 0.28))
+		st.add_vertex(Vector3(0.0, ly, 0.0))
+		st.add_vertex(Vector3(side * 0.56, ly + 0.16, 0.14))
+		st.add_vertex(Vector3(side * 0.28, ly - 0.12, -0.10))
+
+	# Flower head centered at (0, stem_h, 0.08) tilted slightly skyward toward +Z
+	var hc := Vector3(0.0, stem_h, 0.08)
+	var disk_c := Color(0.32, 0.18, 0.08)
+	var petal_c := Color(1.0, 0.86, 0.12)
+	var petal_hi := Color(1.0, 0.94, 0.34)
+	var segs: int = 10
+	for i in range(segs):
+		var a0: float = float(i) / float(segs) * TAU
+		var a1: float = float(i + 1) / float(segs) * TAU
+		var am: float = (a0 + a1) * 0.5
+		var d0 := hc + Vector3(cos(a0) * 0.30, sin(a0) * 0.30, 0.04)
+		var d1 := hc + Vector3(cos(a1) * 0.30, sin(a1) * 0.30, 0.04)
+		st.set_color(disk_c)
+		st.add_vertex(hc + Vector3(0.0, 0.0, 0.08)); st.add_vertex(d0); st.add_vertex(d1)
+		# Golden outer petal
+		var tip := hc + Vector3(cos(am) * 0.68, sin(am) * 0.68, -0.02)
+		st.set_color(petal_c); st.add_vertex(d0)
+		st.set_color(petal_c); st.add_vertex(d1)
+		st.set_color(petal_hi); st.add_vertex(tip)
+
+	st.generate_normals()
+	return st.commit()
+
+
+func _append_sphere_to_st(st: SurfaceTool, center: Vector3, radii: Vector3, segs: int, rings: int, uv_c: Vector2) -> void:
+	for ir in range(rings):
+		var p0: float = float(ir) / float(rings) * PI
+		var p1: float = float(ir + 1) / float(rings) * PI
+		for ic in range(segs):
+			var t0: float = float(ic) / float(segs) * TAU
+			var t1: float = float(ic + 1) / float(segs) * TAU
+			var n00 := Vector3(sin(p0) * cos(t0), cos(p0), sin(p0) * sin(t0))
+			var n01 := Vector3(sin(p0) * cos(t1), cos(p0), sin(p0) * sin(t1))
+			var n10 := Vector3(sin(p1) * cos(t0), cos(p1), sin(p1) * sin(t0))
+			var n11 := Vector3(sin(p1) * cos(t1), cos(p1), sin(p1) * sin(t1))
+			var v00 := center + n00 * radii
+			var v01 := center + n01 * radii
+			var v10 := center + n10 * radii
+			var v11 := center + n11 * radii
+			st.set_normal(n00); st.set_uv(uv_c); st.add_vertex(v00)
+			st.set_normal(n01); st.set_uv(uv_c); st.add_vertex(v01)
+			st.set_normal(n11); st.set_uv(uv_c); st.add_vertex(v11)
+			st.set_normal(n00); st.set_uv(uv_c); st.add_vertex(v00)
+			st.set_normal(n11); st.set_uv(uv_c); st.add_vertex(v11)
+			st.set_normal(n10); st.set_uv(uv_c); st.add_vertex(v10)

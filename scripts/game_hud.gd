@@ -1,15 +1,25 @@
 class_name GameHUD
 extends CanvasLayer
 
+## AA Frutiger Aero HUD & Menus (Pass 1)
+## - Uses supersampled 9-patch glossy glass StyleBoxTexture assets & 128px glossy icons
+## - Clean 540px logical portrait phone typography (17px-36px, zero microscopic text)
+## - Safe-area top margin for tall 20:9 phones (Nothing Phone 3a punch-hole safe)
+## - Dedicated Fish Aquarium modal (never crammed onto Title screen!)
+## - Buttonless mobile controls: Android Gravity/Accelerometer Tilt (or Touch Drag toggle)
+##   + Tap & Hold anywhere to DROP + Swipe Up anywhere to DASH.
+
 signal play_pressed
 signal pause_pressed
 signal resume_pressed
 signal restart_pressed
-signal switch_fish_pressed
 signal perk_selected(perk_id: String)
-signal fish_selected(fish_id: String)
 signal music_toggled(enabled: bool)
+signal fish_selected(fish_id: String)
+signal switch_fish_pressed
 signal tilt_sensitivity_changed(val: float)
+signal bubble_pop_sfx
+signal control_settings_changed
 signal tutorial_dismissed
 
 var steer_value: float = 0.0
@@ -17,559 +27,780 @@ var drop_held: bool = false
 var jump_held: bool = false
 var jump_pressed: bool = false
 var dash_pressed: bool = false
+var tilt_sensitivity: float = 1.25
+var control_mode: String = "tilt" # "tilt" or "drag"
+var invert_tilt: bool = false
 
-# Tilt steering state (Android accelerometer + low-pass filter + auto-neutral calibration)
-var tilt_sensitivity: float = 1.15
 var _tilt_neutral_x: float = 0.0
 var _tilt_smooth_x: float = 0.0
+var _live_sensor_x: float = 0.0
+var _live_sensor_ok: bool = false
 var _keyboard_steer_active: bool = false
+var _is_playing: bool = false
 
-# Buttonless touch gesture state (tap & hold = DROP, quick swipe-up = DASH)
 var _touch_active_idx: int = -1
 var _touch_start_pos: Vector2 = Vector2.ZERO
+var _touch_last_pos: Vector2 = Vector2.ZERO
 var _touch_start_ms: int = 0
 var _touch_swiped_dash: bool = false
 
-var _has_jump: bool = false
-var _has_dash: bool = true
-var _is_playing: bool = false
+# Loaded AA Frutiger Aero textures
+var _tex_hud_capsule: Texture2D
+var _tex_panel_glass: Texture2D
+var _tex_btn_emerald: Texture2D
+var _tex_btn_emerald_p: Texture2D
+var _tex_btn_aqua: Texture2D
+var _tex_btn_aqua_p: Texture2D
+var _tex_pill_toast: Texture2D
+var _tex_card_common: Texture2D
+var _tex_card_rare: Texture2D
+var _tex_card_epic: Texture2D
+var _tex_card_legendary: Texture2D
+var _tex_heart: Texture2D
+var _tex_coin: Texture2D
+var _tex_speedo: Texture2D
+var _tex_pause: Texture2D
+var _tex_play: Texture2D
+var _tex_fish: Texture2D
+var _tex_help: Texture2D
+var _tex_logo: Texture2D
+var _tex_bubble_orb: Texture2D
+var _tex_bubble_orb_p: Texture2D
+var _tex_pop_ring: Texture2D
+var _fx_layer: Control
 
+# UI nodes
 var _hud_root: Control
-var _title_overlay: Control
-var _perk_overlay: Control
-var _pause_overlay: Control
-var _gameover_overlay: Control
-var _gameover_card: PanelContainer
-var _tutorial_panel: TutorialPanel
-
-var _pause_btn: Button
-var _stage_lbl: Label
+var _top_margin_box: MarginContainer
 var _hearts_box: HBoxContainer
+var _zone_lbl: Label
 var _dist_lbl: Label
+var _coin_lbl: Label
 var _speed_lbl: Label
-var _coins_lbl: Label
-var _progress_bar: ProgressBar
-var _toast_pill: Control
+var _prog_fill: ColorRect
+var _prog_glow_orb: ColorRect
+var _pause_btn: TextureButton
+var _toast_wrap: PanelContainer
 var _toast_lbl: Label
 var _toast_timer: float = 0.0
 var _biome_banner: Label
 var _biome_banner_timer: float = 0.0
-var _music_btn: Button
-var _music_on: bool = true
-var _tilt_slider: HSlider
-var _tilt_val_lbl: Label
 
-var _perk_cards_box: VBoxContainer
+var _title_overlay: Control
+var _title_fish_pill_lbl: Label
+var _fish_modal: Control
+var _fish_btn_map: Dictionary = {}
+var _selected_fish: String = "gary"
+
+var _perk_overlay: Control
 var _perk_sub_lbl: Label
+var _perk_cards_box: VBoxContainer
+
+var _pause_overlay: Control
+var _music_btn: Button
+var _mode_btn: Button
+var _invert_btn: Button
+var _tilt_val_lbl: Label
+var _tilt_slider: HSlider
+var _tilt_bar: TiltSensorBar
+var _music_enabled: bool = true
+
+var _gameover_overlay: Control
 var _gameover_sub_lbl: Label
-var _fish_buttons: Dictionary = {}
-var _selected_fish_id: String = "gary"
 
-var _font_bold: Font
-var _font_mono: Font
+var _tutorial_panel: TutorialPanel
 
-# Glossy Frutiger Aero top-half specular dome highlight + corner water droplets overlay!
-class AeroGlossOverlay extends Control:
-	var corner_r: float = 26.0
-	var show_droplets: bool = true
+const FISH_LIST := [
+	{"id": "gary", "name": "Gary", "sub": "Classic Goldfish", "col": Color(1.00, 0.48, 0.10)},
+	{"id": "lemon", "name": "Lemon", "sub": "Sunny Yellow", "col": Color(1.00, 0.86, 0.12)},
+	{"id": "black_moor", "name": "Black Moor", "sub": "Telescope Eye", "col": Color(0.16, 0.18, 0.24)},
+	{"id": "cherry", "name": "Cherry", "sub": "Coral Shrimp", "col": Color(0.96, 0.24, 0.28)},
+	{"id": "clown", "name": "Clownfish", "sub": "Reef Striper", "col": Color(1.00, 0.42, 0.08)},
+	{"id": "bluetang", "name": "Blue Tang", "sub": "Ocean Cobalt", "col": Color(0.14, 0.48, 0.98)},
+	{"id": "betta", "name": "Betta", "sub": "Violet Veil", "col": Color(0.58, 0.24, 0.94)},
+	{"id": "koi", "name": "Koi", "sub": "Calico Pearl", "col": Color(0.98, 0.94, 0.88)},
+	{"id": "sakura", "name": "Sakura", "sub": "Blossom Pink", "col": Color(1.00, 0.56, 0.78)},
+	{"id": "emerald", "name": "Emerald", "sub": "Jade Tetra", "col": Color(0.16, 0.86, 0.56)},
+]
 
-	func _init(radius: float = 26.0, droplets: bool = true) -> void:
-		corner_r = radius
-		show_droplets = droplets
-		mouse_filter = Control.MOUSE_FILTER_IGNORE
-		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
-	func _draw() -> void:
-		var w: float = size.x
-		var h: float = size.y
-		if w < 12.0 or h < 12.0:
-			return
-		# Luminous glossy top-half white glass specular dome highlight
-		var inset: float = 4.0
-		var gloss_h: float = h * 0.44
-		draw_rect(Rect2(Vector2(inset + corner_r * 0.45, inset), Vector2(maxf(0.0, w - (inset + corner_r * 0.45) * 2.0), gloss_h)), Color(1.0, 1.0, 1.0, 0.22), true)
-		# Crisp luminous top inner rim line
-		draw_line(Vector2(corner_r * 0.65, 3.0), Vector2(w - corner_r * 0.65, 3.0), Color(1.0, 1.0, 1.0, 0.72), 2.2, true)
-		# Subtle bottom aqua bounce reflection
-		draw_line(Vector2(corner_r * 0.7, h - 3.5), Vector2(w - corner_r * 0.7, h - 3.5), Color(0.65, 0.98, 1.0, 0.48), 2.0, true)
+## Static helper so Android portrait tilt math can be verified cleanly in automated tests!
+static func compute_tilt_steer(sensor_vec: Vector3, neutral_x: float, sensitivity: float, invert: bool = false) -> float:
+	if sensor_vec.length_squared() < 0.05:
+		return 0.0
+	# On Android portrait (ROTATION_0), tilting the phone RIGHT makes sensor.x NEGATIVE,
+	# and tilting LEFT makes sensor.x POSITIVE -> negate so right-tilt steers RIGHT (+1)!
+	var norm_x: float = -(sensor_vec.x / 9.81) - neutral_x
+	if invert:
+		norm_x = -norm_x
+	var deadzone: float = 0.045
+	if absf(norm_x) < deadzone:
+		return 0.0
+	var adj: float = signf(norm_x) * (absf(norm_x) - deadzone)
+	return clampf(adj * 2.85 * sensitivity, -1.0, 1.0)
 
-		# Tiny glossy Frutiger Aero water droplets perched on panel corners!
-		if show_droplets:
-			var drops: Array = [
-				[Vector2(w - 18.0, 14.0), 6.5],
-				[Vector2(w - 30.0, 22.0), 3.8],
-				[Vector2(18.0, h - 14.0), 5.2],
-			]
-			for dp in drops:
-				var pos: Vector2 = dp[0]
-				var r: float = float(dp[1])
-				draw_circle(pos, r, Color(0.74, 0.97, 1.0, 0.42))
-				draw_arc(pos, r, 0.0, TAU, 16, Color(1.0, 1.0, 1.0, 0.78), 1.4, true)
-				draw_circle(pos + Vector2(-r * 0.32, -r * 0.32), r * 0.28, Color(1.0, 1.0, 1.0, 0.90))
 
-# Radiant Frutiger Aero floating callout pill ("HYDRO SKIM!", "SLOPE BOOST!", etc.) with bubble accents!
-class AeroToastPill extends Control:
-	func _init() -> void:
-		mouse_filter = Control.MOUSE_FILTER_IGNORE
+class TiltSensorBar extends Control:
+	var steer_01: float = 0.0
+	var sensor_ok: bool = false
+
+	func _ready() -> void:
+		custom_minimum_size = Vector2(0.0, 28.0)
 
 	func _draw() -> void:
 		var w: float = size.x
 		var h: float = size.y
-		if w < 10.0 or h < 10.0:
+		if w < 10.0:
 			return
-		var r: float = h * 0.48
-		# Outer luminous cyan halo
-		draw_rect(Rect2(Vector2(r * 0.5, 0.0), Vector2(w - r, h)), Color(0.18, 0.78, 1.0, 0.52), true)
-		draw_circle(Vector2(r * 0.65, h * 0.5), r * 0.95, Color(0.18, 0.78, 1.0, 0.52))
-		draw_circle(Vector2(w - r * 0.65, h * 0.5), r * 0.95, Color(0.18, 0.78, 1.0, 0.52))
-		# Glossy top specular sheen
-		draw_rect(Rect2(Vector2(r * 0.7, 4.0), Vector2(maxf(0.0, w - r * 1.4), h * 0.40)), Color(1.0, 1.0, 1.0, 0.34), true)
-		# Crisp white glass rim
-		draw_line(Vector2(r * 0.65, 2.5), Vector2(w - r * 0.65, 2.5), Color(0.95, 1.0, 1.0, 0.95), 2.5, true)
-		draw_line(Vector2(r * 0.65, h - 2.5), Vector2(w - r * 0.65, h - 2.5), Color(0.70, 0.98, 1.0, 0.88), 2.5, true)
-		# Floating tiny soap bubbles around the callout pill!
-		var bubs: Array = [
-			[Vector2(-8.0, 8.0), 9.0],
-			[Vector2(14.0, -6.0), 5.0],
-			[Vector2(w + 8.0, 10.0), 10.0],
-			[Vector2(w - 10.0, h + 6.0), 6.5],
-		]
-		for b in bubs:
-			var p: Vector2 = b[0]
-			var br: float = float(b[1])
-			draw_circle(p, br, Color(0.78, 0.98, 1.0, 0.34))
-			draw_arc(p, br, 0.0, TAU, 18, Color(1.0, 1.0, 1.0, 0.88), 1.6, true)
-			draw_circle(p + Vector2(-br * 0.32, -br * 0.32), br * 0.28, Color(1.0, 1.0, 1.0, 0.92))
+		draw_rect(Rect2(0.0, 4.0, w, h - 8.0), Color(0.04, 0.22, 0.42, 0.55), true)
+		draw_rect(Rect2(0.0, 4.0, w, h - 8.0), Color(0.84, 0.98, 1.0, 0.85), false, 2.0)
+		var cx: float = w * 0.5
+		draw_line(Vector2(cx, 2.0), Vector2(cx, h - 2.0), Color(1.0, 1.0, 1.0, 0.75), 2.0)
+		var px: float = cx + clampf(steer_01, -1.0, 1.0) * (w * 0.44)
+		var bar_col := Color(0.28, 0.98, 0.82, 0.95) if sensor_ok else Color(0.65, 0.82, 0.94, 0.75)
+		draw_rect(Rect2(minf(cx, px), 7.0, absf(px - cx), h - 14.0), bar_col, true)
+		draw_circle(Vector2(px, h * 0.5), 9.0, Color(1.0, 1.0, 1.0, 0.98))
+		draw_circle(Vector2(px, h * 0.5), 5.5, bar_col)
 
-# Crisp custom vector icons for Ruby Crystal Heart, Coin Orb, Speedometer, all 18 Perks & 10 Fish Swatches!
-class VectorIcon extends Control:
-	var icon_kind: String = "ruby_heart"
-	var icon_color: Color = Color(1.0, 1.0, 1.0, 0.98)
 
-	func _init(kind: String, col: Color = Color(1.0, 1.0, 1.0, 0.98)) -> void:
+class PerkOrbIcon extends Control:
+	var icon_kind: String = "max_heart"
+	var icon_color: Color = Color(0.22, 0.84, 1.0)
+
+	func _init(kind: String, col: Color) -> void:
 		icon_kind = kind
 		icon_color = col
+		custom_minimum_size = Vector2(64.0, 64.0)
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func _draw() -> void:
 		var c: Vector2 = size * 0.5
-		var r: float = minf(size.x, size.y) * 0.38
-		var dark := Color(0.02, 0.14, 0.28, 0.85)
-
+		var r: float = minf(size.x, size.y) * 0.45
+		# Glossy crystal bubble orb backdrop
+		draw_circle(c + Vector2(0.0, 2.0), r, Color(0.04, 0.22, 0.42, 0.22))
+		draw_circle(c, r, Color(1.0, 1.0, 1.0, 0.34))
+		draw_arc(c, r, 0.0, TAU, 28, Color(1.0, 1.0, 1.0, 0.95), 2.6, true)
+		draw_circle(c + Vector2(-r * 0.32, -r * 0.36), r * 0.24, Color(1.0, 1.0, 1.0, 0.72))
+		var ir: float = r * 0.56
 		match icon_kind:
-			"ruby_heart":
-				var fill_c: Color = icon_color
-				draw_circle(c + Vector2(-r * 0.42, -r * 0.18), r * 0.50, fill_c)
-				draw_circle(c + Vector2(r * 0.42, -r * 0.18), r * 0.50, fill_c)
-				draw_colored_polygon(PackedVector2Array([
-					c + Vector2(-r * 0.88, -r * 0.02),
-					c + Vector2(r * 0.88, -r * 0.02),
-					c + Vector2(0.0, r * 0.96),
-				]), fill_c)
-				# Faceted ruby crystal specular highlight!
-				draw_colored_polygon(PackedVector2Array([
-					c + Vector2(-r * 0.56, -r * 0.42),
-					c + Vector2(-r * 0.12, -r * 0.44),
-					c + Vector2(-r * 0.28, -r * 0.08),
-				]), Color(1.0, 0.92, 0.94, 0.82))
-			"ruby_heart_empty":
-				var ec := Color(0.32, 0.56, 0.72, 0.42)
-				draw_circle(c + Vector2(-r * 0.42, -r * 0.18), r * 0.48, ec)
-				draw_circle(c + Vector2(r * 0.42, -r * 0.18), r * 0.48, ec)
-				draw_colored_polygon(PackedVector2Array([
-					c + Vector2(-r * 0.85, -r * 0.02),
-					c + Vector2(r * 0.85, -r * 0.02),
-					c + Vector2(0.0, r * 0.92),
-				]), ec)
-			"coin_orb":
-				draw_circle(c, r * 0.90, Color(1.0, 0.78, 0.14, 0.98))
-				draw_arc(c, r * 0.90, 0.0, TAU, 20, Color(1.0, 0.96, 0.65, 0.96), 2.0, true)
-				draw_circle(c + Vector2(-r * 0.28, -r * 0.28), r * 0.26, Color(1.0, 1.0, 0.92, 0.82))
-			"speedometer":
-				draw_arc(c + Vector2(0, r * 0.18), r * 0.82, PI, TAU, 20, Color(0.86, 0.99, 1.0, 0.96), 2.4, true)
-				draw_line(c + Vector2(0, r * 0.18), c + Vector2(r * 0.54, -r * 0.36), Color(0.45, 0.98, 1.0, 1.0), 2.8, true)
-				draw_circle(c + Vector2(0, r * 0.18), r * 0.16, Color(1, 1, 1, 0.98))
 			"max_heart", "poseidon_core":
-				draw_circle(c + Vector2(-r * 0.40, -r * 0.16), r * 0.46, icon_color)
-				draw_circle(c + Vector2(r * 0.40, -r * 0.16), r * 0.46, icon_color)
-				draw_colored_polygon(PackedVector2Array([
-					c + Vector2(-r * 0.82, 0.0),
-					c + Vector2(r * 0.82, 0.0),
-					c + Vector2(0.0, r * 0.90),
-				]), icon_color)
-				draw_line(c + Vector2(-r * 0.26, 0.0), c + Vector2(r * 0.26, 0.0), Color(1, 1, 1, 0.96), 2.8, true)
-				draw_line(c + Vector2(0.0, -r * 0.26), c + Vector2(0.0, r * 0.26), Color(1, 1, 1, 0.96), 2.8, true)
+				var pts := PackedVector2Array()
+				for i in range(28):
+					var t: float = float(i) / 28.0 * TAU
+					var hx: float = 16.0 * pow(sin(t), 3.0)
+					var hy: float = -(13.0 * cos(t) - 5.0 * cos(2.0 * t) - 2.0 * cos(3.0 * t) - cos(4.0 * t))
+					pts.append(c + Vector2(hx, hy) * (ir / 16.5))
+				draw_colored_polygon(pts, icon_color)
+			"landing_boost", "tidal_surge", "double_drop_nova":
+				var drop := PackedVector2Array([
+					c + Vector2(0.0, -ir * 1.05),
+					c + Vector2(ir * 0.74, ir * 0.22),
+					c + Vector2(0.0, ir * 0.95),
+					c + Vector2(-ir * 0.74, ir * 0.22),
+				])
+				draw_colored_polygon(drop, icon_color)
+				draw_circle(c + Vector2(-ir * 0.18, -ir * 0.06), ir * 0.22, Color(1.0, 1.0, 1.0, 0.85))
 			"turbo_dash", "extra_dash", "drop_charge":
 				var bolt := PackedVector2Array([
-					c + Vector2(r * 0.14, -r * 0.92),
-					c + Vector2(-r * 0.55, r * 0.08),
-					c + Vector2(0.0, r * 0.08),
-					c + Vector2(-r * 0.16, r * 0.92),
-					c + Vector2(r * 0.58, -r * 0.10),
-					c + Vector2(r * 0.04, -r * 0.10),
+					c + Vector2(ir * 0.18, -ir * 1.0),
+					c + Vector2(-ir * 0.54, ir * 0.08),
+					c + Vector2(-ir * 0.02, ir * 0.08),
+					c + Vector2(-ir * 0.22, ir * 1.0),
+					c + Vector2(ir * 0.58, -ir * 0.10),
+					c + Vector2(ir * 0.04, -ir * 0.10),
 				])
 				draw_colored_polygon(bolt, icon_color)
-			"landing_boost", "tidal_surge", "double_drop_nova":
-				draw_polyline(PackedVector2Array([c + Vector2(-r * 0.78, -r * 0.25), c + Vector2(0.0, r * 0.30), c + Vector2(r * 0.78, -r * 0.25)]), icon_color, 4.2, true)
-				draw_polyline(PackedVector2Array([c + Vector2(-r * 0.60, -r * 0.78), c + Vector2(0.0, -r * 0.26), c + Vector2(r * 0.60, -r * 0.78)]), Color(1, 1, 1, 0.92), 3.4, true)
-			"top_speed", "accel", "skim_turbo":
-				draw_arc(c + Vector2(0, r * 0.22), r * 0.78, PI, TAU, 22, icon_color, 3.6, true)
-				draw_line(c + Vector2(0, r * 0.22), c + Vector2(r * 0.54, -r * 0.38), Color(1, 1, 1, 0.96), 3.2, true)
-				draw_circle(c + Vector2(0, r * 0.22), r * 0.16, Color(1, 1, 1, 0.96))
-			"ramp_master":
-				var ramp := PackedVector2Array([
-					c + Vector2(-r * 0.85, r * 0.65),
-					c + Vector2(r * 0.78, r * 0.65),
-					c + Vector2(r * 0.78, -r * 0.55),
-				])
-				draw_colored_polygon(ramp, icon_color)
-				draw_line(c + Vector2(-r * 0.55, r * 0.22), c + Vector2(r * 0.45, -r * 0.68), Color(1, 1, 1, 0.95), 3.0, true)
 			"prism_shield":
 				var sh := PackedVector2Array([
-					c + Vector2(0.0, -r * 0.88),
-					c + Vector2(r * 0.74, -r * 0.48),
-					c + Vector2(r * 0.60, r * 0.38),
-					c + Vector2(0.0, r * 0.90),
-					c + Vector2(-r * 0.60, r * 0.38),
-					c + Vector2(-r * 0.74, -r * 0.48),
+					c + Vector2(0.0, -ir * 0.96),
+					c + Vector2(ir * 0.82, -ir * 0.48),
+					c + Vector2(ir * 0.64, ir * 0.42),
+					c + Vector2(0.0, ir * 0.98),
+					c + Vector2(-ir * 0.64, ir * 0.42),
+					c + Vector2(-ir * 0.82, -ir * 0.48),
 				])
 				draw_colored_polygon(sh, icon_color)
-				draw_polyline(sh, Color(1, 1, 1, 0.92), 2.4, true)
-			"magnet", "skyline_magnet", "bubble_trail":
-				draw_arc(c + Vector2(0, -r * 0.10), r * 0.58, 0.0, PI, 20, icon_color, 5.2, true)
-				draw_line(c + Vector2(-r * 0.58, -r * 0.68), c + Vector2(-r * 0.58, -r * 0.08), icon_color, 5.2, true)
-				draw_line(c + Vector2(r * 0.58, -r * 0.68), c + Vector2(r * 0.58, -r * 0.08), icon_color, 5.2, true)
-				draw_line(c + Vector2(-r * 0.58, -r * 0.72), c + Vector2(-r * 0.58, -r * 0.46), Color(1, 1, 1, 0.96), 5.6, true)
-				draw_line(c + Vector2(r * 0.58, -r * 0.72), c + Vector2(r * 0.58, -r * 0.46), Color(1, 1, 1, 0.96), 5.6, true)
+				draw_polyline(sh, Color(1.0, 1.0, 1.0, 0.92), 2.2, true)
 			"coin_mult", "golden_current":
-				draw_circle(c, r * 0.72, Color(icon_color.r, icon_color.g, icon_color.b, 0.36))
-				draw_arc(c, r * 0.72, 0.0, TAU, 22, icon_color, 3.2, true)
-				draw_circle(c + Vector2(-r * 0.25, -r * 0.25), r * 0.22, Color(1, 1, 1, 0.90))
-			"fish_swatch":
-				var tail := PackedVector2Array([
-					c + Vector2(-r * 0.35, 0.0),
-					c + Vector2(-r * 0.96, -r * 0.46),
-					c + Vector2(-r * 0.96, r * 0.46),
-				])
-				draw_colored_polygon(tail, Color(icon_color.r, icon_color.g, icon_color.b, 0.90))
-				var body := PackedVector2Array()
-				for k in range(12):
-					var a: float = float(k) / 12.0 * TAU
-					body.append(c + Vector2(cos(a) * r * 0.68 + r * 0.14, sin(a) * r * 0.44))
-				draw_colored_polygon(body, icon_color)
-				draw_circle(c + Vector2(r * 0.48, -r * 0.08), r * 0.15, Color(1, 1, 1, 0.96))
-				draw_circle(c + Vector2(r * 0.52, -r * 0.08), r * 0.08, dark)
+				draw_circle(c, ir * 0.84, icon_color)
+				draw_arc(c, ir * 0.84, 0.0, TAU, 24, Color(1.0, 1.0, 1.0, 0.95), 2.4, true)
+				draw_circle(c + Vector2(-ir * 0.26, -ir * 0.26), ir * 0.24, Color(1.0, 1.0, 1.0, 0.88))
+			_:
+				draw_arc(c + Vector2(0.0, ir * 0.22), ir * 0.85, PI, TAU, 22, icon_color, 4.2, true)
+				draw_line(c + Vector2(0.0, ir * 0.22), c + Vector2(ir * 0.60, -ir * 0.42), Color(0.04, 0.24, 0.48), 3.6, true)
+				draw_circle(c + Vector2(0.0, ir * 0.22), ir * 0.20, icon_color)
+
+
+class TitleBackdrop extends Control:
+	var _t: float = 0.0
+	var _bubbles: Array[Dictionary] = []
+	var _orb_tex: Texture2D
+
+	func _ready() -> void:
+		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_orb_tex = load("res://assets/ui/bubble_pop_ring.png")
+
+		# Silky continuous Frutiger Aero water shader backdrop (ZERO horizontal banding!)
+		var rect := ColorRect.new()
+		rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		rect.show_behind_parent = true
+		var smat := ShaderMaterial.new()
+		smat.shader = load("res://shaders/ui_water_bg.gdshader")
+		rect.material = smat
+		add_child(rect)
+
+		for j in range(26):
+			_bubbles.append({
+				"x": fmod(float(j) * 69.0 + 28.0, 512.0) + 14.0,
+				"y": fmod(float(j) * 113.0 + 35.0, 1180.0),
+				"r": 7.0 + float(j % 6) * 5.2,
+				"spd": 18.0 + float(j % 4) * 10.5,
+				"ph": float(j) * 0.9,
+			})
+
+	func _process(delta: float) -> void:
+		_t += delta
+		var h: float = maxf(size.y, 960.0)
+		for b in _bubbles:
+			b["y"] = float(b["y"]) - float(b["spd"]) * delta
+			if float(b["y"]) < -36.0:
+				b["y"] = h + 36.0
+		queue_redraw()
+
+	func _draw() -> void:
+		# Rising glossy translucent soap bubbles!
+		for b in _bubbles:
+			var bp := Vector2(float(b["x"]) + sin(_t * 1.4 + float(b["ph"])) * 8.0, float(b["y"]))
+			var br: float = float(b["r"])
+			if _orb_tex:
+				draw_texture_rect(_orb_tex, Rect2(bp - Vector2(br, br), Vector2(br * 2.0, br * 2.0)), false, Color(1.0, 1.0, 1.0, 0.86))
+			else:
+				draw_circle(bp, br, Color(0.84, 0.98, 1.0, 0.18))
+				draw_arc(bp, br, 0.0, TAU, 20, Color(1.0, 1.0, 1.0, 0.68), 1.8, true)
+
 
 func _ready() -> void:
 	layer = 10
-	if ResourceLoader.exists("res://assets/fonts/PlusJakartaSans-Bold.ttf"):
-		_font_bold = load("res://assets/fonts/PlusJakartaSans-Bold.ttf")
-	if ResourceLoader.exists("res://assets/fonts/JetBrainsMono-Bold.ttf"):
-		_font_mono = load("res://assets/fonts/JetBrainsMono-Bold.ttf")
+	_load_textures()
 	_build_ui()
+	_apply_safe_area()
 
-func _make_aero_style(bg: Color, border: Color, radius: int = 24, border_w: int = 3) -> StyleBoxFlat:
-	var s := StyleBoxFlat.new()
-	s.bg_color = bg
-	s.border_color = border
-	s.set_border_width_all(border_w)
-	s.set_corner_radius_all(radius)
-	s.shadow_color = Color(0.02, 0.24, 0.44, 0.36)
-	s.shadow_size = 14
-	s.shadow_offset = Vector2(0, 4)
-	return s
 
-func _style_label(lbl: Label, size_px: int, col: Color, mono: bool = false, outline_px: int = 5) -> void:
-	if mono and _font_mono:
-		lbl.add_theme_font_override("font", _font_mono)
-	elif _font_bold:
-		lbl.add_theme_font_override("font", _font_bold)
-	lbl.add_theme_font_size_override("font_size", size_px)
+func _load_textures() -> void:
+	_tex_hud_capsule = load("res://assets/ui/hud_capsule_9p.png")
+	_tex_panel_glass = load("res://assets/ui/panel_glass_9p.png")
+	_tex_btn_emerald = load("res://assets/ui/btn_emerald_9p.png")
+	_tex_btn_emerald_p = load("res://assets/ui/btn_emerald_pressed_9p.png")
+	_tex_btn_aqua = load("res://assets/ui/btn_aqua_9p.png")
+	_tex_btn_aqua_p = load("res://assets/ui/btn_aqua_pressed_9p.png")
+	_tex_pill_toast = load("res://assets/ui/pill_toast_9p.png")
+	_tex_card_common = load("res://assets/ui/card_common_9p.png")
+	_tex_card_rare = load("res://assets/ui/card_rare_9p.png")
+	_tex_card_epic = load("res://assets/ui/card_epic_9p.png")
+	_tex_card_legendary = load("res://assets/ui/card_legendary_9p.png")
+	_tex_heart = load("res://assets/ui/icon_heart_ruby.png")
+	_tex_coin = load("res://assets/ui/icon_coin_orb.png")
+	_tex_speedo = load("res://assets/ui/icon_speedometer.png")
+	_tex_pause = load("res://assets/ui/icon_pause_orb.png")
+	_tex_play = load("res://assets/ui/icon_play_orb.png")
+	_tex_fish = load("res://assets/ui/icon_fish_orb.png")
+	_tex_help = load("res://assets/ui/icon_help_orb.png")
+	_tex_logo = load("res://assets/ui/logo_falldash.png")
+	_tex_bubble_orb = load("res://assets/ui/btn_bubble_orb.png")
+	_tex_bubble_orb_p = load("res://assets/ui/btn_bubble_orb_pressed.png")
+	_tex_pop_ring = load("res://assets/ui/bubble_pop_ring.png")
+
+
+func _make_9p(tex: Texture2D, mh: float, mv: float, ph: float, pv: float) -> StyleBoxTexture:
+	var sb := StyleBoxTexture.new()
+	sb.texture = tex
+	sb.texture_margin_left = mh
+	sb.texture_margin_right = mh
+	sb.texture_margin_top = mv
+	sb.texture_margin_bottom = mv
+	sb.content_margin_left = ph
+	sb.content_margin_right = ph
+	sb.content_margin_top = pv
+	sb.content_margin_bottom = pv
+	return sb
+
+
+func _style_label(lbl: Label, sz: int, col: Color, outline_col: Color = Color(0.02, 0.22, 0.42, 0.85), outline_px: int = 4) -> void:
+	lbl.add_theme_font_size_override("font_size", sz)
 	lbl.add_theme_color_override("font_color", col)
-	lbl.add_theme_color_override("font_outline_color", Color(0.02, 0.20, 0.38, 0.92))
-	lbl.add_theme_constant_override("outline_size", outline_px)
+	if outline_px > 0:
+		lbl.add_theme_color_override("font_outline_color", outline_col)
+		lbl.add_theme_constant_override("outline_size", outline_px)
 
-func _make_aero_button(text: String, bg: Color, border: Color, min_h: float = 58.0, font_sz: int = 22) -> Button:
-	var btn := Button.new()
-	btn.text = text
-	btn.custom_minimum_size = Vector2(0, min_h)
-	var n := _make_aero_style(bg, border, int(min_h * 0.48), 3)
-	var h := _make_aero_style(Color(minf(1.0, bg.r + 0.08), minf(1.0, bg.g + 0.08), minf(1.0, bg.b + 0.06), bg.a), Color(1, 1, 1, 1), int(min_h * 0.48), 3)
-	var p := _make_aero_style(Color(bg.r * 0.85, bg.g * 0.85, bg.b * 0.85, bg.a), border, int(min_h * 0.48), 3)
-	btn.add_theme_stylebox_override("normal", n)
-	btn.add_theme_stylebox_override("hover", h)
-	btn.add_theme_stylebox_override("pressed", p)
-	if _font_bold:
-		btn.add_theme_font_override("font", _font_bold)
-	btn.add_theme_font_size_override("font_size", font_sz)
-	btn.add_theme_color_override("font_color", Color(1, 1, 1))
-	btn.add_theme_color_override("font_outline_color", Color(0.02, 0.20, 0.36, 0.92))
-	btn.add_theme_constant_override("outline_size", 5)
-	return btn
+
+func _make_gloss_button(text: String, emerald: bool, min_h: float = 72.0, font_sz: int = 26, icon_tex: Texture2D = null) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.custom_minimum_size = Vector2(0.0, min_h)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var st_n := _make_9p(_tex_btn_emerald if emerald else _tex_btn_aqua, 38.0, 18.0, 22.0, 10.0)
+	var st_p := _make_9p(_tex_btn_emerald_p if emerald else _tex_btn_aqua_p, 38.0, 18.0, 22.0, 10.0)
+	b.add_theme_stylebox_override("normal", st_n)
+	b.add_theme_stylebox_override("hover", st_n)
+	b.add_theme_stylebox_override("pressed", st_p)
+	b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	b.add_theme_font_size_override("font_size", font_sz)
+	b.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0))
+	b.add_theme_color_override("font_outline_color", Color(0.02, 0.26, 0.22, 0.88) if emerald else Color(0.02, 0.22, 0.46, 0.88))
+	b.add_theme_constant_override("outline_size", 5)
+	if icon_tex:
+		b.icon = icon_tex
+		b.expand_icon = true
+		b.add_theme_constant_override("icon_max_width", 40)
+		b.add_theme_constant_override("h_separation", 10)
+	b.pressed.connect(func() -> void: play_bubble_pop_fx(b))
+	return b
+
+func play_bubble_pop_fx(ctrl: Control) -> void:
+	bubble_pop_sfx.emit()
+	if ctrl == null or not is_instance_valid(ctrl):
+		return
+	# Snappy elastic bubble squish/pop bounce!
+	ctrl.pivot_offset = ctrl.size * 0.5
+	var tw := create_tween()
+	tw.tween_property(ctrl, "scale", Vector2(1.12, 0.90), 0.055).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_property(ctrl, "scale", Vector2(0.95, 1.06), 0.055).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tw.tween_property(ctrl, "scale", Vector2(1.0, 1.0), 0.055).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+
+	# 2D glossy mini soap-bubble droplet burst radiating outward and self-freeing cleanly!
+	if _fx_layer == null or not is_instance_valid(_fx_layer):
+		return
+	var center: Vector2 = ctrl.get_global_rect().get_center()
+	var count: int = 9
+	for i in range(count):
+		var ang: float = (float(i) / float(count)) * TAU + randf_range(-0.22, 0.22)
+		var dist: float = randf_range(34.0, 68.0)
+		var sz: float = randf_range(12.0, 22.0)
+		var drop := TextureRect.new()
+		drop.texture = _tex_pop_ring
+		drop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		drop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		drop.size = Vector2(sz, sz)
+		drop.position = center - Vector2(sz * 0.5, sz * 0.5)
+		drop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_fx_layer.add_child(drop)
+		var target_pos: Vector2 = drop.position + Vector2(cos(ang), sin(ang)) * dist
+		var ptw := create_tween().set_parallel(true)
+		ptw.tween_property(drop, "position", target_pos, 0.28).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		ptw.tween_property(drop, "scale", Vector2(0.35, 0.35), 0.28).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		ptw.tween_property(drop, "modulate:a", 0.0, 0.28).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		ptw.chain().tween_callback(drop.queue_free)
+
+
+func _make_close_bubble_orb(on_close: Callable) -> Button:
+	var b := Button.new()
+	b.text = "×"
+	b.custom_minimum_size = Vector2(52.0, 52.0)
+	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var st_n := StyleBoxTexture.new()
+	st_n.texture = _tex_bubble_orb
+	var st_p := StyleBoxTexture.new()
+	st_p.texture = _tex_bubble_orb_p
+	b.add_theme_stylebox_override("normal", st_n)
+	b.add_theme_stylebox_override("hover", st_n)
+	b.add_theme_stylebox_override("pressed", st_p)
+	b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	b.add_theme_font_size_override("font_size", 28)
+	b.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0))
+	b.add_theme_color_override("font_outline_color", Color(0.03, 0.30, 0.56, 0.85))
+	b.add_theme_constant_override("outline_size", 4)
+	b.pressed.connect(func() -> void:
+		play_bubble_pop_fx(b)
+		on_close.call()
+	)
+	return b
+
+
+
+func _apply_safe_area() -> void:
+	if not _top_margin_box:
+		return
+	var top_pad: int = 44
+	var safe: Rect2i = DisplayServer.get_display_safe_area()
+	var win_sz: Vector2i = DisplayServer.window_get_size()
+	if win_sz.y > 0 and safe.position.y > 0:
+		var vp_h: float = get_viewport().get_visible_rect().size.y
+		var safe_logical: int = int(ceil(float(safe.position.y) * (vp_h / float(win_sz.y)))) + 10
+		top_pad = maxi(44, safe_logical)
+	_top_margin_box.add_theme_constant_override("margin_top", top_pad)
+
 
 func _build_ui() -> void:
+	# 1. Gameplay Top HUD Capsule (ZERO bottom buttons or sliders!)
 	_hud_root = Control.new()
 	_hud_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_hud_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud_root.visible = false
 	add_child(_hud_root)
 
-	# --- TOP GLOSSY FRUTIGER AERO AQUA-GLASS CAPSULE (matches approved mockup!) ---
-	var top_bar := PanelContainer.new()
-	top_bar.anchor_left = 0.0
-	top_bar.anchor_right = 1.0
-	top_bar.offset_left = 18.0
-	top_bar.offset_right = -18.0
-	top_bar.offset_top = 26.0
-	top_bar.offset_bottom = 128.0
-	var top_style := _make_aero_style(Color(0.12, 0.62, 0.90, 0.68), Color(0.88, 0.99, 1.0, 0.96), 34, 3)
-	top_style.content_margin_left = 16
-	top_style.content_margin_right = 14
-	top_style.content_margin_top = 10
-	top_style.content_margin_bottom = 10
-	top_bar.add_theme_stylebox_override("panel", top_style)
-	_hud_root.add_child(top_bar)
-	top_bar.add_child(AeroGlossOverlay.new(34.0, true))
+	_top_margin_box = MarginContainer.new()
+	_top_margin_box.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_top_margin_box.add_theme_constant_override("margin_left", 18)
+	_top_margin_box.add_theme_constant_override("margin_right", 18)
+	_top_margin_box.add_theme_constant_override("margin_top", 44)
+	_top_margin_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud_root.add_child(_top_margin_box)
 
-	var top_vb := VBoxContainer.new()
-	top_vb.add_theme_constant_override("separation", 6)
-	top_bar.add_child(top_vb)
+	var capsule := PanelContainer.new()
+	capsule.add_theme_stylebox_override("panel", _make_9p(_tex_hud_capsule, 44.0, 26.0, 24.0, 14.0))
+	capsule.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_top_margin_box.add_child(capsule)
 
-	var main_row := HBoxContainer.new()
-	main_row.add_theme_constant_override("separation", 12)
-	main_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	top_vb.add_child(main_row)
+	var cap_v := VBoxContainer.new()
+	cap_v.add_theme_constant_override("separation", 8)
+	cap_v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	capsule.add_child(cap_v)
 
-	# Left: Ruby Crystal Heart(s)!
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 10)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cap_v.add_child(row)
+
+	# Faceted Ruby Crystal Hearts
 	_hearts_box = HBoxContainer.new()
-	_hearts_box.add_theme_constant_override("separation", 4)
 	_hearts_box.alignment = BoxContainer.ALIGNMENT_CENTER
-	main_row.add_child(_hearts_box)
+	_hearts_box.add_theme_constant_override("separation", 2)
+	_hearts_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(_hearts_box)
 
-	# Middle stack: Zone name on top, Coin Orb + Distance + Speedometer on bottom
-	var mid_vb := VBoxContainer.new()
-	mid_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	mid_vb.add_theme_constant_override("separation", 2)
-	main_row.add_child(mid_vb)
+	# Center telemetry stack (Zone title + Coins / Distance / Speed)
+	var mid_v := VBoxContainer.new()
+	mid_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mid_v.add_theme_constant_override("separation", 2)
+	mid_v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(mid_v)
 
-	_stage_lbl = Label.new()
-	_stage_lbl.text = "ZONE 01 · AERO MEADOW"
-	_style_label(_stage_lbl, 19, Color(1.0, 1.0, 1.0), false, 4)
-	mid_vb.add_child(_stage_lbl)
+	_zone_lbl = Label.new()
+	_zone_lbl.text = "ZONE 01 · AERO MEADOW"
+	_style_label(_zone_lbl, 18, Color(1.0, 1.0, 1.0), Color(0.02, 0.24, 0.46, 0.90), 4)
+	mid_v.add_child(_zone_lbl)
 
-	var stats_row := HBoxContainer.new()
-	stats_row.add_theme_constant_override("separation", 10)
-	mid_vb.add_child(stats_row)
+	var stats_h := HBoxContainer.new()
+	stats_h.add_theme_constant_override("separation", 10)
+	stats_h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mid_v.add_child(stats_h)
 
-	var coin_ic := VectorIcon.new("coin_orb")
-	coin_ic.custom_minimum_size = Vector2(22, 22)
-	stats_row.add_child(coin_ic)
+	var coin_ic := TextureRect.new()
+	coin_ic.texture = _tex_coin
+	coin_ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	coin_ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	coin_ic.custom_minimum_size = Vector2(24.0, 24.0)
+	stats_h.add_child(coin_ic)
 
-	_coins_lbl = Label.new()
-	_coins_lbl.text = "0"
-	_style_label(_coins_lbl, 18, Color(1.0, 0.94, 0.45), true, 4)
-	stats_row.add_child(_coins_lbl)
+	_coin_lbl = Label.new()
+	_coin_lbl.text = "0"
+	_style_label(_coin_lbl, 19, Color(1.0, 0.96, 0.72), Color(0.04, 0.22, 0.42, 0.92), 4)
+	stats_h.add_child(_coin_lbl)
 
 	_dist_lbl = Label.new()
 	_dist_lbl.text = "0 m"
-	_style_label(_dist_lbl, 18, Color(1.0, 1.0, 1.0), true, 4)
-	stats_row.add_child(_dist_lbl)
+	_style_label(_dist_lbl, 19, Color(1.0, 1.0, 1.0), Color(0.02, 0.22, 0.44, 0.92), 4)
+	stats_h.add_child(_dist_lbl)
 
-	var spd_ic := VectorIcon.new("speedometer")
-	spd_ic.custom_minimum_size = Vector2(24, 22)
-	stats_row.add_child(spd_ic)
+	var sep_lbl := Label.new()
+	sep_lbl.text = "|"
+	_style_label(sep_lbl, 18, Color(0.84, 0.98, 1.0, 0.78), Color(0.02, 0.24, 0.46, 0.55), 2)
+	stats_h.add_child(sep_lbl)
+
+	var spd_ic := TextureRect.new()
+	spd_ic.texture = _tex_speedo
+	spd_ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	spd_ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	spd_ic.custom_minimum_size = Vector2(26.0, 24.0)
+	stats_h.add_child(spd_ic)
 
 	_speed_lbl = Label.new()
-	_speed_lbl.text = "65 KM/H"
-	_style_label(_speed_lbl, 18, Color(0.84, 1.0, 1.0), true, 4)
-	stats_row.add_child(_speed_lbl)
+	_speed_lbl.text = "0 KM/H"
+	_style_label(_speed_lbl, 19, Color(0.84, 1.0, 1.0), Color(0.02, 0.24, 0.46, 0.92), 4)
+	stats_h.add_child(_speed_lbl)
 
-	# Right: Glossy Round Frutiger Aero Aqua-Glass Pause Orb!
-	_pause_btn = Button.new()
-	_pause_btn.text = "||"
-	_pause_btn.custom_minimum_size = Vector2(56, 56)
-	var p_n := _make_aero_style(Color(0.22, 0.78, 0.98, 0.86), Color(0.92, 1.0, 1.0, 0.98), 28, 3)
-	var p_p := _make_aero_style(Color(0.14, 0.62, 0.88, 0.92), Color(1, 1, 1, 1), 28, 3)
-	_pause_btn.add_theme_stylebox_override("normal", p_n)
-	_pause_btn.add_theme_stylebox_override("hover", p_n)
-	_pause_btn.add_theme_stylebox_override("pressed", p_p)
-	if _font_bold:
-		_pause_btn.add_theme_font_override("font", _font_bold)
-	_pause_btn.add_theme_font_size_override("font_size", 22)
-	_pause_btn.add_theme_color_override("font_color", Color(1, 1, 1))
-	_pause_btn.pressed.connect(func() -> void: pause_pressed.emit())
-	main_row.add_child(_pause_btn)
+	# Shimmering crystal soap-bubble Pause orb (matching attached HUD mockup!)
+	_pause_btn = TextureButton.new()
+	_pause_btn.texture_normal = _tex_bubble_orb
+	_pause_btn.texture_pressed = _tex_bubble_orb_p
+	_pause_btn.ignore_texture_size = true
+	_pause_btn.stretch_mode = TextureButton.STRETCH_KEEP_ASPECT_CENTERED
+	_pause_btn.custom_minimum_size = Vector2(60.0, 60.0)
+	var p_lbl := Label.new()
+	p_lbl.text = "||"
+	p_lbl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	p_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	p_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	p_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_style_label(p_lbl, 24, Color(1.0, 1.0, 1.0), Color(0.03, 0.30, 0.56, 0.75), 3)
+	_pause_btn.add_child(p_lbl)
+	_pause_btn.pressed.connect(func() -> void:
+		play_bubble_pop_fx(_pause_btn)
+		pause_pressed.emit()
+	)
+	row.add_child(_pause_btn)
 
-	# Glowing liquid-cyan progress tube tucked cleanly inside the bottom of the top capsule!
-	_progress_bar = ProgressBar.new()
-	_progress_bar.show_percentage = false
-	_progress_bar.custom_minimum_size = Vector2(0, 10)
-	_progress_bar.max_value = 100.0
-	var pb_bg := _make_aero_style(Color(0.04, 0.28, 0.48, 0.65), Color(0.76, 0.97, 1.0, 0.75), 5, 1)
-	var pb_fg := _make_aero_style(Color(0.32, 0.98, 1.0, 0.98), Color(0.92, 1.0, 1.0, 0.95), 5, 1)
-	_progress_bar.add_theme_stylebox_override("background", pb_bg)
-	_progress_bar.add_theme_stylebox_override("fill", pb_fg)
-	top_vb.add_child(_progress_bar)
+	# Liquid-cyan progress tube tucked cleanly inside the bottom of the top capsule!
+	var prog_bg := Panel.new()
+	prog_bg.custom_minimum_size = Vector2(0.0, 12.0)
+	prog_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var pbg_st := StyleBoxFlat.new()
+	pbg_st.bg_color = Color(0.03, 0.24, 0.46, 0.56)
+	pbg_st.border_color = Color(0.86, 0.99, 1.0, 0.85)
+	pbg_st.set_border_width_all(1)
+	pbg_st.set_corner_radius_all(6)
+	prog_bg.add_theme_stylebox_override("panel", pbg_st)
+	cap_v.add_child(prog_bg)
 
-	# --- RADIANT FRUTIGER AERO FLOATING CALLOUT PILL ("HYDRO SKIM!", "SLOPE BOOST!", etc.) ---
-	_toast_pill = AeroToastPill.new()
-	_toast_pill.anchor_left = 0.5
-	_toast_pill.anchor_right = 0.5
-	_toast_pill.anchor_top = 0.17
-	_toast_pill.anchor_bottom = 0.17
-	_toast_pill.offset_left = -168.0
-	_toast_pill.offset_right = 168.0
-	_toast_pill.offset_top = 0.0
-	_toast_pill.offset_bottom = 66.0
-	_toast_pill.visible = false
-	_hud_root.add_child(_toast_pill)
+	_prog_fill = ColorRect.new()
+	_prog_fill.color = Color(0.24, 0.96, 1.0, 0.95)
+	_prog_fill.anchor_left = 0.0
+	_prog_fill.anchor_top = 0.0
+	_prog_fill.anchor_bottom = 1.0
+	_prog_fill.anchor_right = 0.02
+	_prog_fill.offset_left = 2.0
+	_prog_fill.offset_top = 2.0
+	_prog_fill.offset_bottom = -2.0
+	_prog_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	prog_bg.add_child(_prog_fill)
+
+	# Radiant liquid-aqua callout pill (HYDRO SKIM! / SLOPE BOOST! / RAMP LAUNCH!)
+	var toast_center := CenterContainer.new()
+	toast_center.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	toast_center.offset_top = 178.0
+	toast_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud_root.add_child(toast_center)
+
+	_toast_wrap = PanelContainer.new()
+	_toast_wrap.custom_minimum_size = Vector2(280.0, 96.0)
+	_toast_wrap.add_theme_stylebox_override("panel", _make_9p(_tex_pill_toast, 56.0, 28.0, 44.0, 22.0))
+	_toast_wrap.visible = false
+	_toast_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	toast_center.add_child(_toast_wrap)
 
 	_toast_lbl = Label.new()
-	_toast_lbl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_toast_lbl.text = "HYDRO SKIM!"
 	_toast_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_toast_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_style_label(_toast_lbl, 28, Color(1.0, 1.0, 1.0), false, 6)
-	_toast_pill.add_child(_toast_lbl)
+	_style_label(_toast_lbl, 28, Color(1.0, 1.0, 1.0), Color(0.02, 0.28, 0.56, 0.92), 6)
+	_toast_wrap.add_child(_toast_lbl)
 
-	# Biome transition banner
+	# Clean biome banner
 	_biome_banner = Label.new()
-	_biome_banner.anchor_left = 0.5
-	_biome_banner.anchor_right = 0.5
-	_biome_banner.anchor_top = 0.25
-	_biome_banner.anchor_bottom = 0.25
-	_biome_banner.offset_left = -240.0
-	_biome_banner.offset_right = 240.0
-	_biome_banner.offset_top = 0.0
-	_biome_banner.offset_bottom = 52.0
+	_biome_banner.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_biome_banner.offset_top = 258.0
 	_biome_banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_style_label(_biome_banner, 30, Color(1.0, 1.0, 1.0), false, 6)
+	_style_label(_biome_banner, 22, Color(1.0, 1.0, 1.0), Color(0.03, 0.26, 0.48, 0.88), 5)
 	_biome_banner.visible = false
+	_biome_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hud_root.add_child(_biome_banner)
 
 	update_hearts(1, 1)
 
 	_build_title_overlay()
+	_build_fish_modal()
 	_build_perk_overlay()
 	_build_pause_overlay()
 	_build_gameover_overlay()
 
 	_tutorial_panel = TutorialPanel.new()
+	_tutorial_panel.visible = false
 	_tutorial_panel.dismissed.connect(func() -> void: tutorial_dismissed.emit())
+	_tutorial_panel.bubble_pop_requested.connect(func(ctrl: Control) -> void: play_bubble_pop_fx(ctrl))
 	add_child(_tutorial_panel)
+
+	_fx_layer = Control.new()
+	_fx_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_fx_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_fx_layer)
+
 
 func _build_title_overlay() -> void:
 	_title_overlay = Control.new()
 	_title_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(_title_overlay)
-
-	var wbg := WaterBackground.new()
-	_title_overlay.add_child(wbg)
+	_title_overlay.add_child(TitleBackdrop.new())
 
 	var margin := MarginContainer.new()
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	margin.add_theme_constant_override("margin_left", 28)
-	margin.add_theme_constant_override("margin_right", 28)
-	margin.add_theme_constant_override("margin_top", 54)
-	margin.add_theme_constant_override("margin_bottom", 46)
+	margin.add_theme_constant_override("margin_left", 24)
+	margin.add_theme_constant_override("margin_right", 24)
+	margin.add_theme_constant_override("margin_top", 92)
+	margin.add_theme_constant_override("margin_bottom", 64)
 	_title_overlay.add_child(margin)
 
 	var vb := VBoxContainer.new()
 	vb.alignment = BoxContainer.ALIGNMENT_CENTER
-	vb.add_theme_constant_override("separation", 16)
+	vb.add_theme_constant_override("separation", 24)
 	margin.add_child(vb)
 
-	# Clean Frutiger Aero Title (ZERO cheesy AI-slop subtitles!)
-	var title := Label.new()
-	title.text = "FALLDASH"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_style_label(title, 54, Color(1.0, 1.0, 1.0), false, 8)
-	vb.add_child(title)
+	# Gleaming 3D Crystal-Water FALLDASH Logo!
+	var logo := TextureRect.new()
+	logo.texture = _tex_logo
+	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	logo.custom_minimum_size = Vector2(468.0, 134.0)
+	vb.add_child(logo)
 
-	# Luminous Frutiger Aero Frosted Sky-Aqua Glass 10-Fish Picker Card
-	var picker_card := PanelContainer.new()
-	var p_st := _make_aero_style(Color(0.10, 0.58, 0.88, 0.72), Color(0.88, 0.99, 1.0, 0.95), 28, 3)
-	p_st.content_margin_left = 14
-	p_st.content_margin_right = 14
-	p_st.content_margin_top = 14
-	p_st.content_margin_bottom = 14
-	picker_card.add_theme_stylebox_override("panel", p_st)
-	vb.add_child(picker_card)
-	picker_card.add_child(AeroGlossOverlay.new(28.0, true))
+	# Clean Selected Fish Pill (no crammed 10-row list on Title!)
+	var pill_center := CenterContainer.new()
+	vb.add_child(pill_center)
+
+	var fish_pill := PanelContainer.new()
+	fish_pill.custom_minimum_size = Vector2(0.0, 58.0)
+	# Smooth rounded crystal bubble pill (same toast bubble as HYDRO SKIM!, no tapered side tips!)
+	fish_pill.add_theme_stylebox_override("panel", _make_9p(_tex_pill_toast, 56.0, 16.0, 40.0, 12.0))
+	pill_center.add_child(fish_pill)
+
+	_title_fish_pill_lbl = Label.new()
+	_title_fish_pill_lbl.text = "GARY · Classic Goldfish"
+	_title_fish_pill_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_style_label(_title_fish_pill_lbl, 20, Color(1.0, 1.0, 1.0), Color(0.02, 0.24, 0.46, 0.90), 4)
+	fish_pill.add_child(_title_fish_pill_lbl)
+
+	# Two big thumb-friendly glossy pill buttons side-by-side: PLAY + FISH!
+	var btn_row := HBoxContainer.new()
+	btn_row.add_theme_constant_override("separation", 16)
+	vb.add_child(btn_row)
+
+	var play_btn := _make_gloss_button("PLAY", true, 82.0, 28, _tex_play)
+	play_btn.pressed.connect(func() -> void: play_pressed.emit())
+	btn_row.add_child(play_btn)
+
+	var fish_btn := _make_gloss_button("FISH", false, 82.0, 28, _tex_fish)
+	fish_btn.pressed.connect(func() -> void: show_fish_modal())
+	btn_row.add_child(fish_btn)
+
+	# Clean glossy HOW TO PLAY pill button below
+	var how_btn := _make_gloss_button("HOW TO PLAY", false, 68.0, 23, _tex_help)
+	how_btn.pressed.connect(func() -> void: show_tutorial())
+	vb.add_child(how_btn)
+
+
+func _build_fish_modal() -> void:
+	_fish_modal = Control.new()
+	_fish_modal.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_fish_modal.visible = false
+	add_child(_fish_modal)
+
+	var dim := ColorRect.new()
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.02, 0.16, 0.34, 0.64)
+	_fish_modal.add_child(dim)
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_fish_modal.add_child(center)
+
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(496.0, 0.0)
+	card.add_theme_stylebox_override("panel", _make_9p(_tex_panel_glass, 44.0, 44.0, 22.0, 22.0))
+	center.add_child(card)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 16)
+	card.add_child(vb)
+
+	var hdr := HBoxContainer.new()
+	hdr.alignment = BoxContainer.ALIGNMENT_CENTER
+	vb.add_child(hdr)
+
+	var spacer := Control.new()
+	spacer.custom_minimum_size = Vector2(52.0, 52.0)
+	hdr.add_child(spacer)
+
+	var title := Label.new()
+	title.text = "CHOOSE YOUR FISH"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_style_label(title, 26, Color(0.04, 0.22, 0.44), Color(1.0, 1.0, 1.0, 0.80), 2)
+	hdr.add_child(title)
+
+	hdr.add_child(_make_close_bubble_orb(func() -> void: _fish_modal.visible = false))
 
 	var grid := GridContainer.new()
 	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 10)
-	grid.add_theme_constant_override("v_separation", 10)
-	picker_card.add_child(grid)
+	grid.add_theme_constant_override("h_separation", 12)
+	grid.add_theme_constant_override("v_separation", 12)
+	vb.add_child(grid)
 
-	for f in PlayerDroplet.FISH_CATALOG:
+	_fish_btn_map.clear()
+	for f in FISH_LIST:
 		var fid: String = str(f["id"])
-		var fname: String = str(f["name"])
-		var fsub: String = str(f["sub"])
-		var fcol: Color = f["col"]
-
 		var btn := Button.new()
-		btn.custom_minimum_size = Vector2(0, 56)
+		btn.custom_minimum_size = Vector2(214.0, 74.0)
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var hb := HBoxContainer.new()
-		hb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		hb.add_theme_constant_override("separation", 8)
-		hb.offset_left = 10
-		hb.offset_right = -8
-		btn.add_child(hb)
-
-		var sw := VectorIcon.new("fish_swatch", fcol)
-		sw.custom_minimum_size = Vector2(34, 34)
-		hb.add_child(sw)
-
-		var tvb := VBoxContainer.new()
-		tvb.alignment = BoxContainer.ALIGNMENT_CENTER
-		tvb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		tvb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var l1 := Label.new()
-		l1.text = fname
-		_style_label(l1, 16, Color(1.0, 1.0, 1.0), false, 3)
-		var l2 := Label.new()
-		l2.text = fsub
-		_style_label(l2, 11, Color(0.84, 0.98, 1.0), false, 2)
-		tvb.add_child(l1)
-		tvb.add_child(l2)
-		hb.add_child(tvb)
-
+		btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 		btn.pressed.connect(func() -> void:
+			play_bubble_pop_fx(btn)
 			set_selected_fish(fid)
 			fish_selected.emit(fid)
 		)
 		grid.add_child(btn)
-		_fish_buttons[fid] = btn
 
-	set_selected_fish(_selected_fish_id)
+		var hb := HBoxContainer.new()
+		hb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		hb.offset_left = 14.0
+		hb.offset_right = -10.0
+		hb.alignment = BoxContainer.ALIGNMENT_BEGIN
+		hb.add_theme_constant_override("separation", 10)
+		hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		btn.add_child(hb)
 
-	var btn_row := HBoxContainer.new()
-	btn_row.add_theme_constant_override("separation", 12)
-	vb.add_child(btn_row)
+		var sw := Panel.new()
+		sw.custom_minimum_size = Vector2(28.0, 28.0)
+		sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		sw.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var sw_st := StyleBoxFlat.new()
+		sw_st.bg_color = f["col"]
+		sw_st.border_color = Color(1.0, 1.0, 1.0, 0.96)
+		sw_st.set_border_width_all(3)
+		sw_st.set_corner_radius_all(14)
+		sw.add_theme_stylebox_override("panel", sw_st)
+		hb.add_child(sw)
 
-	var how_btn := _make_aero_button("HOW TO PLAY", Color(0.16, 0.66, 0.94, 0.88), Color(0.88, 0.99, 1.0, 0.96), 62.0, 19)
-	how_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	how_btn.pressed.connect(func() -> void: show_tutorial())
-	btn_row.add_child(how_btn)
+		var tv := VBoxContainer.new()
+		tv.alignment = BoxContainer.ALIGNMENT_CENTER
+		tv.add_theme_constant_override("separation", 1)
+		tv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hb.add_child(tv)
 
-	var play_btn := _make_aero_button("PLAY", Color(0.16, 0.80, 0.44, 0.96), Color(0.90, 1.0, 0.95, 0.98), 62.0, 26)
-	play_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	play_btn.pressed.connect(func() -> void: play_pressed.emit())
-	btn_row.add_child(play_btn)
+		var nl := Label.new()
+		nl.text = str(f["name"])
+		_style_label(nl, 20, Color(1.0, 1.0, 1.0), Color(0.02, 0.22, 0.44, 0.92), 4)
+		nl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tv.add_child(nl)
+
+		var sl := Label.new()
+		sl.text = str(f["sub"])
+		_style_label(sl, 14, Color(0.90, 0.98, 1.0), Color(0.02, 0.20, 0.40, 0.72), 2)
+		sl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tv.add_child(sl)
+
+		_fish_btn_map[fid] = btn
+
+	var done_btn := _make_gloss_button("DONE", true, 68.0, 25)
+	done_btn.pressed.connect(func() -> void: _fish_modal.visible = false)
+	vb.add_child(done_btn)
+
+	set_selected_fish(_selected_fish)
+
 
 func set_selected_fish(fid: String) -> void:
-	_selected_fish_id = fid
-	for k in _fish_buttons.keys():
-		var b: Button = _fish_buttons[k]
-		var sel: bool = (str(k) == fid)
-		var bg := Color(0.16, 0.78, 0.98, 0.90) if sel else Color(0.06, 0.36, 0.64, 0.68)
-		var bd := Color(1.0, 1.0, 1.0, 0.98) if sel else Color(0.76, 0.96, 1.0, 0.60)
-		var st := _make_aero_style(bg, bd, 16, 3 if sel else 2)
+	_selected_fish = fid
+	for f in FISH_LIST:
+		if str(f["id"]) == fid and _title_fish_pill_lbl:
+			_title_fish_pill_lbl.text = "%s · %s" % [str(f["name"]).to_upper(), str(f["sub"])]
+	for k in _fish_btn_map.keys():
+		var b: Button = _fish_btn_map[k]
+		var sel: bool = (k == fid)
+		var st := _make_9p(_tex_btn_emerald if sel else _tex_btn_aqua, 36.0, 18.0, 12.0, 8.0)
 		b.add_theme_stylebox_override("normal", st)
 		b.add_theme_stylebox_override("hover", st)
 		b.add_theme_stylebox_override("pressed", st)
+
 
 func _build_perk_overlay() -> void:
 	_perk_overlay = Control.new()
@@ -579,48 +810,43 @@ func _build_perk_overlay() -> void:
 
 	var dim := ColorRect.new()
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	dim.color = Color(0.02, 0.20, 0.38, 0.56)
+	dim.color = Color(0.02, 0.20, 0.38, 0.58)
 	_perk_overlay.add_child(dim)
 
-	var margin := MarginContainer.new()
-	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	margin.add_theme_constant_override("margin_left", 24)
-	margin.add_theme_constant_override("margin_right", 24)
-	margin.add_theme_constant_override("margin_top", 60)
-	margin.add_theme_constant_override("margin_bottom", 60)
-	_perk_overlay.add_child(margin)
-
-	var card := PanelContainer.new()
-	card.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	var cst := _make_aero_style(Color(0.10, 0.56, 0.86, 0.80), Color(0.88, 0.99, 1.0, 0.96), 30, 3)
-	cst.content_margin_left = 18
-	cst.content_margin_right = 18
-	cst.content_margin_top = 20
-	cst.content_margin_bottom = 20
-	card.add_theme_stylebox_override("panel", cst)
-	margin.add_child(card)
-	card.add_child(AeroGlossOverlay.new(30.0, true))
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_perk_overlay.add_child(center)
 
 	var vb := VBoxContainer.new()
-	vb.alignment = BoxContainer.ALIGNMENT_CENTER
-	vb.add_theme_constant_override("separation", 14)
-	card.add_child(vb)
+	vb.custom_minimum_size = Vector2(492.0, 0.0)
+	vb.add_theme_constant_override("separation", 16)
+	center.add_child(vb)
+
+	# Glossy CHOOSE A PERK Header Pill (matches mockup!)
+	var hdr_pill := PanelContainer.new()
+	hdr_pill.add_theme_stylebox_override("panel", _make_9p(_tex_hud_capsule, 48.0, 32.0, 24.0, 14.0))
+	vb.add_child(hdr_pill)
+
+	var hdr_v := VBoxContainer.new()
+	hdr_v.add_theme_constant_override("separation", 2)
+	hdr_pill.add_child(hdr_v)
 
 	var title := Label.new()
-	title.text = "ZONE MILESTONE"
+	title.text = "CHOOSE A PERK"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_style_label(title, 30, Color(1.0, 1.0, 1.0), false, 6)
-	vb.add_child(title)
+	_style_label(title, 32, Color(0.04, 0.20, 0.44), Color(1.0, 1.0, 1.0, 0.85), 3)
+	hdr_v.add_child(title)
 
 	_perk_sub_lbl = Label.new()
-	_perk_sub_lbl.text = "Pick a Perk"
+	_perk_sub_lbl.text = "Zone 01 Clear"
 	_perk_sub_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_style_label(_perk_sub_lbl, 16, Color(0.92, 0.99, 1.0), false, 4)
-	vb.add_child(_perk_sub_lbl)
+	_style_label(_perk_sub_lbl, 17, Color(1.0, 1.0, 1.0), Color(0.02, 0.22, 0.44, 0.85), 3)
+	hdr_v.add_child(_perk_sub_lbl)
 
 	_perk_cards_box = VBoxContainer.new()
-	_perk_cards_box.add_theme_constant_override("separation", 12)
+	_perk_cards_box.add_theme_constant_override("separation", 14)
 	vb.add_child(_perk_cards_box)
+
 
 func _build_pause_overlay() -> void:
 	_pause_overlay = Control.new()
@@ -628,95 +854,126 @@ func _build_pause_overlay() -> void:
 	_pause_overlay.visible = false
 	add_child(_pause_overlay)
 
-	var wbg := WaterBackground.new()
-	_pause_overlay.add_child(wbg)
+	var dim := ColorRect.new()
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.02, 0.18, 0.36, 0.62)
+	_pause_overlay.add_child(dim)
 
 	var center := CenterContainer.new()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_pause_overlay.add_child(center)
 
 	var card := PanelContainer.new()
-	card.custom_minimum_size = Vector2(410, 0)
-	var cst := _make_aero_style(Color(0.10, 0.58, 0.88, 0.80), Color(0.88, 0.99, 1.0, 0.96), 28, 3)
-	cst.content_margin_left = 24
-	cst.content_margin_right = 24
-	cst.content_margin_top = 24
-	cst.content_margin_bottom = 24
-	card.add_theme_stylebox_override("panel", cst)
+	card.custom_minimum_size = Vector2(492.0, 0.0)
+	card.add_theme_stylebox_override("panel", _make_9p(_tex_panel_glass, 44.0, 44.0, 24.0, 22.0))
 	center.add_child(card)
-	card.add_child(AeroGlossOverlay.new(28.0, true))
 
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 14)
+	vb.add_theme_constant_override("separation", 12)
 	card.add_child(vb)
 
 	var title := Label.new()
 	title.text = "PAUSED"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_style_label(title, 34, Color(1.0, 1.0, 1.0), false, 6)
+	_style_label(title, 34, Color(0.04, 0.22, 0.44), Color(1.0, 1.0, 1.0, 0.78), 3)
 	vb.add_child(title)
 
-	var resume_btn := _make_aero_button("RESUME", Color(0.16, 0.80, 0.44, 0.96), Color(0.90, 1.0, 0.95, 0.98), 58.0, 22)
-	resume_btn.pressed.connect(func() -> void: resume_pressed.emit())
-	vb.add_child(resume_btn)
+	var res_btn := _make_gloss_button("RESUME", true, 66.0, 24)
+	res_btn.pressed.connect(func() -> void: resume_pressed.emit())
+	vb.add_child(res_btn)
 
-	# Tilt Sensitivity Slider + Recenter Tilt inside Pause Menu!
+	# Control Mode toggle (TILT / TOUCH DRAG)
+	_mode_btn = _make_gloss_button("CONTROLS: TILT", false, 58.0, 20)
+	_mode_btn.pressed.connect(func() -> void:
+		control_mode = "drag" if control_mode == "tilt" else "tilt"
+		_refresh_control_labels()
+		control_settings_changed.emit()
+	)
+	vb.add_child(_mode_btn)
+
+	# Tilt Sensitivity + Live Tilt Sensor Bar!
 	var tilt_panel := PanelContainer.new()
-	var tst := _make_aero_style(Color(0.06, 0.36, 0.66, 0.68), Color(0.76, 0.96, 1.0, 0.72), 18, 2)
-	tst.content_margin_left = 14
-	tst.content_margin_right = 14
-	tst.content_margin_top = 10
-	tst.content_margin_bottom = 10
-	tilt_panel.add_theme_stylebox_override("panel", tst)
+	var tp_st := StyleBoxFlat.new()
+	tp_st.bg_color = Color(0.04, 0.30, 0.56, 0.44)
+	tp_st.border_color = Color(0.88, 0.99, 1.0, 0.80)
+	tp_st.set_border_width_all(2)
+	tp_st.set_corner_radius_all(18)
+	tp_st.set_content_margin_all(12)
+	tilt_panel.add_theme_stylebox_override("panel", tp_st)
 	vb.add_child(tilt_panel)
 
-	var tvb := VBoxContainer.new()
-	tvb.add_theme_constant_override("separation", 6)
-	tilt_panel.add_child(tvb)
-
-	var thb := HBoxContainer.new()
-	tvb.add_child(thb)
-	var tlbl := Label.new()
-	tlbl.text = "TILT SENSITIVITY"
-	tlbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_style_label(tlbl, 15, Color(0.90, 0.99, 1.0), false, 3)
-	thb.add_child(tlbl)
+	var tv := VBoxContainer.new()
+	tv.add_theme_constant_override("separation", 8)
+	tilt_panel.add_child(tv)
 
 	_tilt_val_lbl = Label.new()
-	_tilt_val_lbl.text = "%.2fx" % tilt_sensitivity
-	_style_label(_tilt_val_lbl, 15, Color(0.68, 1.0, 1.0), true, 3)
-	thb.add_child(_tilt_val_lbl)
+	_tilt_val_lbl.text = "Tilt Sensitivity: 1.25x"
+	_style_label(_tilt_val_lbl, 18, Color(1.0, 1.0, 1.0), Color(0.02, 0.20, 0.40, 0.85), 3)
+	tv.add_child(_tilt_val_lbl)
 
 	_tilt_slider = HSlider.new()
 	_tilt_slider.min_value = 0.50
-	_tilt_slider.max_value = 2.00
+	_tilt_slider.max_value = 2.50
 	_tilt_slider.step = 0.05
 	_tilt_slider.value = tilt_sensitivity
+	_tilt_slider.custom_minimum_size = Vector2(0.0, 32.0)
 	_tilt_slider.value_changed.connect(func(v: float) -> void:
 		tilt_sensitivity = v
-		_tilt_val_lbl.text = "%.2fx" % v
+		_tilt_val_lbl.text = "Tilt Sensitivity: %.2fx" % v
 		tilt_sensitivity_changed.emit(v)
 	)
-	tvb.add_child(_tilt_slider)
+	tv.add_child(_tilt_slider)
 
-	var recenter_btn := _make_aero_button("RECENTER TILT", Color(0.16, 0.64, 0.92, 0.88), Color(0.86, 0.99, 1.0, 0.92), 44.0, 16)
+	_tilt_bar = TiltSensorBar.new()
+	tv.add_child(_tilt_bar)
+
+	var trow := HBoxContainer.new()
+	trow.add_theme_constant_override("separation", 10)
+	tv.add_child(trow)
+
+	var recenter_btn := _make_gloss_button("RECENTER", false, 52.0, 18)
 	recenter_btn.pressed.connect(func() -> void:
-		calibrate_tilt()
-		show_toast("TILT RECENTERED!")
+		calibrate_tilt(true)
+		show_toast("TILT CENTERED!")
 	)
-	tvb.add_child(recenter_btn)
+	trow.add_child(recenter_btn)
 
-	_music_btn = _make_aero_button("MUSIC: ON", Color(0.14, 0.56, 0.86, 0.88), Color(0.84, 0.98, 1.0, 0.92), 52.0, 19)
+	_invert_btn = _make_gloss_button("INVERT: OFF", false, 52.0, 18)
+	_invert_btn.pressed.connect(func() -> void:
+		invert_tilt = not invert_tilt
+		_refresh_control_labels()
+		control_settings_changed.emit()
+	)
+	trow.add_child(_invert_btn)
+
+	var row2 := HBoxContainer.new()
+	row2.add_theme_constant_override("separation", 10)
+	vb.add_child(row2)
+
+	_music_btn = _make_gloss_button("MUSIC: ON", false, 56.0, 19)
 	_music_btn.pressed.connect(func() -> void:
-		_music_on = not _music_on
-		_music_btn.text = "MUSIC: ON" if _music_on else "MUSIC: OFF"
-		music_toggled.emit(_music_on)
+		_music_enabled = not _music_enabled
+		_music_btn.text = "MUSIC: ON" if _music_enabled else "MUSIC: OFF"
+		music_toggled.emit(_music_enabled)
 	)
-	vb.add_child(_music_btn)
+	row2.add_child(_music_btn)
 
-	var restart_btn := _make_aero_button("RESTART", Color(0.24, 0.48, 0.78, 0.88), Color(0.82, 0.96, 1.0, 0.90), 52.0, 19)
-	restart_btn.pressed.connect(func() -> void: restart_pressed.emit())
-	vb.add_child(restart_btn)
+	var how_btn := _make_gloss_button("HOW TO PLAY", false, 56.0, 19)
+	how_btn.pressed.connect(func() -> void: show_tutorial())
+	row2.add_child(how_btn)
+
+	var row3 := HBoxContainer.new()
+	row3.add_theme_constant_override("separation", 10)
+	vb.add_child(row3)
+
+	var rst_btn := _make_gloss_button("RESTART", false, 56.0, 19)
+	rst_btn.pressed.connect(func() -> void: restart_pressed.emit())
+	row3.add_child(rst_btn)
+
+	var sw_btn := _make_gloss_button("TITLE", false, 56.0, 19)
+	sw_btn.pressed.connect(func() -> void: switch_fish_pressed.emit())
+	row3.add_child(sw_btn)
+
 
 func _build_gameover_overlay() -> void:
 	_gameover_overlay = Control.new()
@@ -724,88 +981,125 @@ func _build_gameover_overlay() -> void:
 	_gameover_overlay.visible = false
 	add_child(_gameover_overlay)
 
-	var wbg := WaterBackground.new()
-	_gameover_overlay.add_child(wbg)
+	var dim := ColorRect.new()
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.02, 0.16, 0.34, 0.62)
+	_gameover_overlay.add_child(dim)
 
 	var center := CenterContainer.new()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_gameover_overlay.add_child(center)
 
-	_gameover_card = PanelContainer.new()
-	_gameover_card.custom_minimum_size = Vector2(410, 0)
-	var cst := _make_aero_style(Color(0.10, 0.56, 0.86, 0.84), Color(0.88, 0.99, 1.0, 0.96), 28, 3)
-	cst.content_margin_left = 24
-	cst.content_margin_right = 24
-	cst.content_margin_top = 26
-	cst.content_margin_bottom = 26
-	_gameover_card.add_theme_stylebox_override("panel", cst)
-	center.add_child(_gameover_card)
-	_gameover_card.add_child(AeroGlossOverlay.new(28.0, true))
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(480.0, 0.0)
+	card.add_theme_stylebox_override("panel", _make_9p(_tex_panel_glass, 44.0, 44.0, 26.0, 26.0))
+	center.add_child(card)
 
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 16)
-	_gameover_card.add_child(vb)
+	vb.add_theme_constant_override("separation", 18)
+	card.add_child(vb)
 
 	var title := Label.new()
-	title.text = "SPLATTERED!"
+	title.text = "SPLASHED OUT!"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_style_label(title, 36, Color(1.0, 1.0, 1.0), false, 6)
+	_style_label(title, 34, Color(0.04, 0.22, 0.44), Color(1.0, 1.0, 1.0, 0.80), 3)
 	vb.add_child(title)
 
 	_gameover_sub_lbl = Label.new()
-	_gameover_sub_lbl.text = "0 m · 0 Bubbles"
+	_gameover_sub_lbl.text = "Zone 01 · 0 m · 0 Bubbles"
 	_gameover_sub_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_style_label(_gameover_sub_lbl, 20, Color(0.86, 1.0, 1.0), true, 4)
+	_style_label(_gameover_sub_lbl, 21, Color(1.0, 1.0, 1.0), Color(0.02, 0.22, 0.44, 0.90), 4)
 	vb.add_child(_gameover_sub_lbl)
 
-	var again_btn := _make_aero_button("PLAY AGAIN", Color(0.16, 0.80, 0.44, 0.96), Color(0.90, 1.0, 0.95, 0.98), 60.0, 23)
-	again_btn.pressed.connect(func() -> void: restart_pressed.emit())
-	vb.add_child(again_btn)
+	var retry := _make_gloss_button("PLAY AGAIN", true, 72.0, 26)
+	retry.pressed.connect(func() -> void: restart_pressed.emit())
+	vb.add_child(retry)
 
-	var fish_btn := _make_aero_button("SWITCH FISH", Color(0.16, 0.66, 0.94, 0.90), Color(0.88, 0.99, 1.0, 0.96), 56.0, 20)
-	fish_btn.pressed.connect(func() -> void: switch_fish_pressed.emit())
-	vb.add_child(fish_btn)
+	var sw := _make_gloss_button("TITLE & FISH", false, 64.0, 22)
+	sw.pressed.connect(func() -> void: switch_fish_pressed.emit())
+	vb.add_child(sw)
 
-func calibrate_tilt() -> void:
-	var acc: Vector3 = Input.get_accelerometer()
-	if acc.length_squared() > 0.01:
-		_tilt_neutral_x = clampf(acc.x / 9.81, -0.45, 0.45)
+
+func _refresh_control_labels() -> void:
+	if _mode_btn:
+		_mode_btn.text = "CONTROLS: TILT" if control_mode == "tilt" else "CONTROLS: TOUCH DRAG"
+	if _invert_btn:
+		_invert_btn.text = "INVERT: ON" if invert_tilt else "INVERT: OFF"
+
+
+func set_control_settings(mode: String, inv: bool) -> void:
+	control_mode = "drag" if mode == "drag" else "tilt"
+	invert_tilt = inv
+	_refresh_control_labels()
+
+
+func _read_tilt_sensor() -> Vector3:
+	var g: Vector3 = Input.get_gravity()
+	if g.length_squared() > 0.05:
+		return g
+	return Input.get_accelerometer()
+
+
+func calibrate_tilt(manual: bool = false) -> void:
+	# Never lock onto (0,0,0) on frame 0 — default upright neutral is 0.0 unless user taps RECENTER!
+	_tilt_smooth_x = 0.0
+	if manual:
+		var s: Vector3 = _read_tilt_sensor()
+		if s.length_squared() > 0.05:
+			_tilt_neutral_x = -(s.x / 9.81)
+		else:
+			_tilt_neutral_x = 0.0
 	else:
 		_tilt_neutral_x = 0.0
-	_tilt_smooth_x = 0.0
+
 
 func set_tilt_sensitivity(v: float) -> void:
-	tilt_sensitivity = clampf(v, 0.50, 2.00)
+	tilt_sensitivity = clampf(v, 0.50, 2.50)
 	if _tilt_slider:
 		_tilt_slider.value = tilt_sensitivity
 	if _tilt_val_lbl:
-		_tilt_val_lbl.text = "%.2fx" % tilt_sensitivity
+		_tilt_val_lbl.text = "Tilt Sensitivity: %.2fx" % tilt_sensitivity
+
 
 func show_tutorial() -> void:
+	_is_playing = false
+	_reset_touches()
 	if _tutorial_panel:
 		_tutorial_panel.visible = true
+
+
+func show_fish_modal() -> void:
+	if _fish_modal:
+		_fish_modal.visible = true
+
 
 func show_title() -> void:
 	_is_playing = false
 	_reset_touches()
 	_hud_root.visible = false
 	_title_overlay.visible = true
+	_fish_modal.visible = false
 	_perk_overlay.visible = false
 	_pause_overlay.visible = false
 	_gameover_overlay.visible = false
+
 
 func show_gameplay() -> void:
 	_is_playing = true
 	_hud_root.visible = true
 	_title_overlay.visible = false
+	_fish_modal.visible = false
 	_perk_overlay.visible = false
 	_pause_overlay.visible = false
 	_gameover_overlay.visible = false
+	_apply_safe_area()
+
 
 func show_pause() -> void:
 	_is_playing = false
 	_reset_touches()
 	_pause_overlay.visible = true
+
 
 func show_gameover(stage_num: int, coins: int, dist_m: int) -> void:
 	_is_playing = false
@@ -813,176 +1107,195 @@ func show_gameover(stage_num: int, coins: int, dist_m: int) -> void:
 	_hud_root.visible = false
 	_gameover_sub_lbl.text = "Zone %02d · %d m · %d Bubbles" % [stage_num, dist_m, coins]
 	_gameover_overlay.visible = true
-	_gameover_overlay.modulate.a = 0.0
-	_gameover_overlay.position.y = 110.0
-	var tw := create_tween()
-	tw.set_parallel(true)
-	tw.tween_property(_gameover_overlay, "modulate:a", 1.0, 0.42).set_ease(Tween.EASE_OUT)
-	tw.tween_property(_gameover_overlay, "position:y", 0.0, 0.48).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
-func _rarity_colors(rar: String) -> Dictionary:
+
+func _rarity_style(rar: String) -> Dictionary:
 	match rar:
-		"rare":
+		"legendary":
 			return {
-				"bg": Color(0.10, 0.42, 0.88, 0.86),
-				"border": Color(0.68, 0.90, 1.0, 0.98),
-				"badge_bg": Color(0.16, 0.56, 1.0, 0.98),
-				"accent": Color(0.64, 0.92, 1.0),
-				"label": "RARE",
+				"tex": _tex_card_legendary,
+				"badge_bg": Color(0.82, 0.56, 0.04, 0.96),
+				"badge_txt": "LEGENDARY ★",
+				"title_col": Color(0.28, 0.18, 0.02),
+				"desc_col": Color(0.22, 0.14, 0.03),
+				"icon_col": Color(0.92, 0.64, 0.06),
 			}
 		"epic":
 			return {
-				"bg": Color(0.36, 0.20, 0.78, 0.86),
-				"border": Color(0.76, 0.88, 1.0, 0.98),
-				"badge_bg": Color(0.58, 0.30, 0.96, 0.98),
-				"accent": Color(0.84, 0.72, 1.0),
-				"label": "EPIC",
+				"tex": _tex_card_epic,
+				"badge_bg": Color(0.50, 0.22, 0.86, 0.96),
+				"badge_txt": "EPIC",
+				"title_col": Color(0.08, 0.14, 0.42),
+				"desc_col": Color(0.10, 0.16, 0.40),
+				"icon_col": Color(0.46, 0.24, 0.90),
 			}
-		"legendary":
+		"rare":
 			return {
-				"bg": Color(0.76, 0.54, 0.08, 0.88),
-				"border": Color(1.0, 0.96, 0.66, 1.0),
-				"badge_bg": Color(0.98, 0.74, 0.12, 1.0),
-				"accent": Color(1.0, 0.94, 0.52),
-				"label": "LEGENDARY ★",
+				"tex": _tex_card_rare,
+				"badge_bg": Color(0.06, 0.44, 0.94, 0.96),
+				"badge_txt": "RARE",
+				"title_col": Color(0.04, 0.18, 0.44),
+				"desc_col": Color(0.06, 0.22, 0.46),
+				"icon_col": Color(0.06, 0.50, 0.96),
 			}
 		_:
 			return {
-				"bg": Color(0.10, 0.60, 0.84, 0.84),
-				"border": Color(0.84, 0.98, 1.0, 0.96),
-				"badge_bg": Color(0.14, 0.74, 0.92, 0.96),
-				"accent": Color(0.76, 0.99, 1.0),
-				"label": "COMMON",
+				"tex": _tex_card_common,
+				"badge_bg": Color(0.04, 0.60, 0.80, 0.96),
+				"badge_txt": "COMMON",
+				"title_col": Color(0.04, 0.20, 0.40),
+				"desc_col": Color(0.06, 0.24, 0.42),
+				"icon_col": Color(0.06, 0.66, 0.88),
 			}
+
 
 func show_perks(stage_num: int, choices: Array[Dictionary], coins: int) -> void:
 	_is_playing = false
 	_reset_touches()
-	_perk_sub_lbl.text = "Zone %02d Clear · %d Bubbles · Pick a Perk" % [stage_num, coins]
+	_toast_timer = 0.0
+	_biome_banner_timer = 0.0
+	if _toast_wrap:
+		_toast_wrap.visible = false
+	if _biome_banner:
+		_biome_banner.visible = false
+	_perk_sub_lbl.text = "Zone %02d Clear · %d Bubbles" % [stage_num, coins]
 	for ch in _perk_cards_box.get_children():
 		ch.queue_free()
 
-	for ch_data in choices:
-		var pid: String = str(ch_data["id"])
-		var title: String = str(ch_data["title"])
-		var desc: String = str(ch_data["desc"])
-		var rar: String = str(ch_data.get("rarity", "common"))
-		var rc: Dictionary = _rarity_colors(rar)
+	for pk in choices:
+		var pid: String = str(pk["id"])
+		var rar: String = str(pk.get("rarity", "common"))
+		var rs: Dictionary = _rarity_style(rar)
 
 		var btn := Button.new()
-		btn.custom_minimum_size = Vector2(0, 100)
-		var st_n := _make_aero_style(rc["bg"], rc["border"], 22, 3)
-		var st_h := _make_aero_style(Color(minf(1.0, (rc["bg"] as Color).r + 0.08), minf(1.0, (rc["bg"] as Color).g + 0.08), minf(1.0, (rc["bg"] as Color).b + 0.08), 0.94), Color(1, 1, 1, 1), 22, 3)
-		btn.add_theme_stylebox_override("normal", st_n)
-		btn.add_theme_stylebox_override("hover", st_h)
-		btn.add_theme_stylebox_override("pressed", st_h)
+		btn.custom_minimum_size = Vector2(0.0, 154.0)
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var st := _make_9p(rs["tex"], 38.0, 34.0, 18.0, 14.0)
+		btn.add_theme_stylebox_override("normal", st)
+		btn.add_theme_stylebox_override("hover", st)
+		btn.add_theme_stylebox_override("pressed", st)
+		btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+		btn.pressed.connect(func() -> void:
+			play_bubble_pop_fx(btn)
+			perk_selected.emit(pid)
+		)
+		_perk_cards_box.add_child(btn)
 
-		var gloss := AeroGlossOverlay.new(22.0, false)
-		btn.add_child(gloss)
+		var row := HBoxContainer.new()
+		row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		row.offset_left = 22.0
+		row.offset_right = -20.0
+		row.offset_top = 16.0
+		row.offset_bottom = -18.0
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		row.add_theme_constant_override("separation", 16)
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		btn.add_child(row)
 
-		var hb := HBoxContainer.new()
-		hb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		hb.add_theme_constant_override("separation", 12)
-		hb.offset_left = 14
-		hb.offset_right = -14
-		btn.add_child(hb)
+		var orb := PerkOrbIcon.new(pid, rs["icon_col"])
+		orb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(orb)
 
-		var icon_wrap := PanelContainer.new()
-		icon_wrap.custom_minimum_size = Vector2(58, 58)
-		icon_wrap.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		icon_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		icon_wrap.add_theme_stylebox_override("panel", _make_aero_style(Color(0.04, 0.24, 0.44, 0.65), rc["border"], 16, 2))
-		var ico := VectorIcon.new(pid, rc["accent"])
-		ico.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		icon_wrap.add_child(ico)
-		hb.add_child(icon_wrap)
+		var tv := VBoxContainer.new()
+		tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tv.alignment = BoxContainer.ALIGNMENT_CENTER
+		tv.add_theme_constant_override("separation", 5)
+		tv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(tv)
 
-		var tvb := VBoxContainer.new()
-		tvb.alignment = BoxContainer.ALIGNMENT_CENTER
-		tvb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		tvb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		tvb.add_theme_constant_override("separation", 3)
-
-		var top_r := HBoxContainer.new()
-		top_r.add_theme_constant_override("separation", 8)
-		top_r.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var t_lbl := Label.new()
-		t_lbl.text = title
-		_style_label(t_lbl, 19, Color(1.0, 1.0, 1.0), false, 4)
-		top_r.add_child(t_lbl)
+		var badge_wrap := HBoxContainer.new()
+		badge_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tv.add_child(badge_wrap)
 
 		var badge := PanelContainer.new()
 		badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var bst := _make_aero_style(rc["badge_bg"], Color(1, 1, 1, 0.90), 10, 1)
-		bst.content_margin_left = 8
-		bst.content_margin_right = 8
+		var bst := StyleBoxFlat.new()
+		bst.bg_color = rs["badge_bg"]
+		bst.border_color = Color(1.0, 1.0, 1.0, 0.90)
+		bst.set_border_width_all(2)
+		bst.set_corner_radius_all(12)
+		bst.content_margin_left = 12
+		bst.content_margin_right = 12
 		bst.content_margin_top = 2
 		bst.content_margin_bottom = 2
 		badge.add_theme_stylebox_override("panel", bst)
+		badge_wrap.add_child(badge)
+
 		var bl := Label.new()
-		bl.text = str(rc["label"])
-		_style_label(bl, 11, Color(1, 1, 1), false, 2)
+		bl.text = rs["badge_txt"]
+		_style_label(bl, 14, Color(1.0, 1.0, 1.0), Color(0.0, 0.0, 0.0, 0.0), 0)
+		bl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		badge.add_child(bl)
-		top_r.add_child(badge)
 
-		var d_lbl := Label.new()
-		d_lbl.text = desc
-		d_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
-		_style_label(d_lbl, 13, Color(0.94, 0.99, 1.0), false, 3)
+		var nl := Label.new()
+		nl.text = str(pk.get("title", pk.get("name", "")))
+		_style_label(nl, 24, rs["title_col"], Color(1.0, 1.0, 1.0, 0.65), 2)
+		nl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tv.add_child(nl)
 
-		tvb.add_child(top_r)
-		tvb.add_child(d_lbl)
-		hb.add_child(tvb)
-
-		btn.pressed.connect(func() -> void: perk_selected.emit(pid))
-		_perk_cards_box.add_child(btn)
+		var dl := Label.new()
+		dl.text = str(pk["desc"])
+		dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_style_label(dl, 17, rs["desc_col"], Color(0.0, 0.0, 0.0, 0.0), 0)
+		dl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tv.add_child(dl)
 
 	_perk_overlay.visible = true
 
+
 func update_hearts(hp: int, max_hp: int) -> void:
-	if not _hearts_box:
-		return
 	for ch in _hearts_box.get_children():
 		ch.queue_free()
-	var n: int = maxi(1, max_hp)
-	for i in range(n):
-		var full: bool = i < hp
-		var ic := VectorIcon.new("ruby_heart" if full else "ruby_heart_empty", Color(0.98, 0.16, 0.28))
-		ic.custom_minimum_size = Vector2(36 if n <= 2 else 28, 36 if n <= 2 else 28)
-		_hearts_box.add_child(ic)
+	for i in range(max_hp):
+		var h := TextureRect.new()
+		h.texture = _tex_heart
+		h.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		h.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		h.custom_minimum_size = Vector2(38.0, 38.0)
+		h.modulate = Color(1.0, 1.0, 1.0, 1.0) if i < hp else Color(0.35, 0.45, 0.55, 0.45)
+		h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_hearts_box.add_child(h)
 
-func update_hud(stage_num: int, dist_m: int, speed_kmh: int, coins: int, progress_01: float, has_jump: bool, has_dash: bool, dash_cd_01: float, biome_name: String = "AERO MEADOW") -> void:
-	_has_jump = has_jump
-	_has_dash = has_dash
-	_stage_lbl.text = "ZONE %02d · %s" % [stage_num, biome_name]
+
+func update_hud(stage_num: int, dist_m: int, speed_kmh: int, coins: int, progress_01: float, _has_jump: bool, _has_dash: bool, _dash_cd_01: float, biome_name: String = "AERO MEADOW") -> void:
+	_zone_lbl.text = "ZONE %02d · %s" % [stage_num, biome_name.to_upper()]
 	_dist_lbl.text = "%d m" % dist_m
+	_coin_lbl.text = "%d" % coins
 	_speed_lbl.text = "%d KM/H" % speed_kmh
-	_coins_lbl.text = "%d" % coins
-	_progress_bar.value = clampf(progress_01 * 100.0, 0.0, 100.0)
-	var _unused: float = dash_cd_01
+	_prog_fill.anchor_right = clampf(progress_01, 0.02, 1.0)
+
 
 func show_toast(msg: String) -> void:
 	_toast_lbl.text = msg
-	_toast_pill.visible = true
-	_toast_pill.modulate.a = 1.0
+	_toast_wrap.visible = true
+	_toast_wrap.modulate.a = 1.0
 	_toast_timer = 1.35
 
+
 func show_biome_banner(biome_name: String) -> void:
-	_biome_banner.text = biome_name
+	_biome_banner.text = biome_name.to_upper()
 	_biome_banner.visible = true
 	_biome_banner.modulate.a = 1.0
 	_biome_banner_timer = 2.0
 
-func consume_jump_pressed() -> bool:
-	var v: bool = jump_pressed
-	jump_pressed = false
-	return v
 
-func consume_dash_pressed() -> bool:
-	var v: bool = dash_pressed
+func set_abilities(_has_jump: bool, _has_dash: bool) -> void:
+	pass
+
+
+func consume_one_shot_inputs() -> void:
+	jump_pressed = false
 	dash_pressed = false
-	return v
+
+
+func set_hud_visible(vis: bool) -> void:
+	if _hud_root:
+		_hud_root.visible = vis
+
+
+func update_stats(stage_num: int, progress_01: float, speed_kmh: int, coins: int, dash_cd_01: float, biome_name: String = "AERO MEADOW", dist_m: int = 0) -> void:
+	update_hud(stage_num, dist_m, speed_kmh, coins, progress_01, true, true, dash_cd_01, biome_name)
+
 
 func _reset_touches() -> void:
 	_touch_active_idx = -1
@@ -993,13 +1306,14 @@ func _reset_touches() -> void:
 	jump_pressed = false
 	dash_pressed = false
 
+
 func _process(delta: float) -> void:
 	if _toast_timer > 0.0:
 		_toast_timer -= delta
 		if _toast_timer <= 0.0:
-			_toast_pill.visible = false
+			_toast_wrap.visible = false
 		elif _toast_timer < 0.35:
-			_toast_pill.modulate.a = _toast_timer / 0.35
+			_toast_wrap.modulate.a = _toast_timer / 0.35
 
 	if _biome_banner_timer > 0.0:
 		_biome_banner_timer -= delta
@@ -1008,10 +1322,21 @@ func _process(delta: float) -> void:
 		elif _biome_banner_timer < 0.45:
 			_biome_banner.modulate.a = _biome_banner_timer / 0.45
 
+	# Always sample tilt sensor so the live Tilt Sensor Bar in Pause responds in real time!
+	var sensor: Vector3 = _read_tilt_sensor()
+	_live_sensor_ok = sensor.length_squared() > 0.05
+	var raw_tilt: float = compute_tilt_steer(sensor, _tilt_neutral_x, tilt_sensitivity, invert_tilt)
+	_tilt_smooth_x = lerpf(_tilt_smooth_x, raw_tilt, minf(1.0, delta * 14.0))
+	_live_sensor_x = _tilt_smooth_x
+
+	if _pause_overlay.visible and _tilt_bar:
+		_tilt_bar.sensor_ok = _live_sensor_ok
+		_tilt_bar.steer_01 = _live_sensor_x
+		_tilt_bar.queue_redraw()
+
 	if not _is_playing:
 		return
 
-	# Desktop keyboard steering/drop/dash + Android accelerometer tilt steering!
 	var kb: float = 0.0
 	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
 		kb -= 1.0
@@ -1021,25 +1346,22 @@ func _process(delta: float) -> void:
 	if absf(kb) > 0.01:
 		_keyboard_steer_active = true
 		steer_value = kb
-	else:
-		var acc: Vector3 = Input.get_accelerometer()
-		if acc.length_squared() > 0.01:
+	elif control_mode == "tilt":
+		if _live_sensor_ok:
 			_keyboard_steer_active = false
-			var raw_x: float = (acc.x / 9.81) - _tilt_neutral_x
-			if absf(raw_x) < 0.05:
-				raw_x = 0.0
-			else:
-				raw_x = signf(raw_x) * (absf(raw_x) - 0.05)
-			var mapped: float = clampf(raw_x * 2.65 * tilt_sensitivity, -1.0, 1.0)
-			_tilt_smooth_x = lerpf(_tilt_smooth_x, mapped, minf(1.0, delta * 12.0))
 			steer_value = _tilt_smooth_x
 		elif _keyboard_steer_active:
 			_keyboard_steer_active = false
 			steer_value = 0.0
+	else:
+		# Touch Drag mode decays gently to 0 when finger isn't dragging
+		if _touch_active_idx == -1:
+			steer_value = lerpf(steer_value, 0.0, minf(1.0, delta * 10.0))
 
 	var kb_drop: bool = Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_DOWN) or Input.is_key_pressed(KEY_S)
 	if _touch_active_idx == -1:
 		drop_held = kb_drop
+
 
 func _input(event: InputEvent) -> void:
 	if not _is_playing:
@@ -1052,17 +1374,16 @@ func _input(event: InputEvent) -> void:
 			pause_pressed.emit()
 		return
 
-	# Buttonless Mobile Controls: Tap & Hold anywhere (outside Pause orb) = DROP; Quick Swipe Up = DASH!
 	if event is InputEventScreenTouch:
 		var te := event as InputEventScreenTouch
 		var p: Vector2 = te.position
 		if te.pressed:
-			# Ignore touches inside the top Pause button rect
-			if _pause_btn and _pause_btn.get_global_rect().grow(14.0).has_point(p):
+			if _pause_btn and _pause_btn.get_global_rect().grow(16.0).has_point(p):
 				return
 			if _touch_active_idx == -1:
 				_touch_active_idx = te.index
 				_touch_start_pos = p
+				_touch_last_pos = p
 				_touch_start_ms = Time.get_ticks_msec()
 				_touch_swiped_dash = false
 				drop_held = true
@@ -1073,24 +1394,15 @@ func _input(event: InputEvent) -> void:
 				drop_held = false
 	elif event is InputEventScreenDrag:
 		var de := event as InputEventScreenDrag
-		if de.index == _touch_active_idx and not _touch_swiped_dash:
-			var dy: float = de.position.y - _touch_start_pos.y
-			var elapsed_ms: int = Time.get_ticks_msec() - _touch_start_ms
-			if dy < -65.0 and elapsed_ms <= 300:
-				_touch_swiped_dash = true
-				drop_held = false
-				dash_pressed = true
-
-func set_abilities(_has_jump: bool, _has_dash: bool) -> void:
-	pass
-
-func consume_one_shot_inputs() -> void:
-	jump_pressed = false
-	dash_pressed = false
-
-func set_hud_visible(vis: bool) -> void:
-	if _hud_root:
-		_hud_root.visible = vis
-
-func update_stats(stage_num: int, progress_01: float, speed_kmh: int, coins: int, dash_cd_01: float, biome_name: String = "AERO MEADOW", dist_m: int = 0) -> void:
-	update_hud(stage_num, dist_m, speed_kmh, coins, progress_01, true, true, dash_cd_01, biome_name)
+		if de.index == _touch_active_idx:
+			if control_mode == "drag":
+				var dx: float = de.position.x - _touch_start_pos.x
+				steer_value = clampf(dx / 130.0, -1.0, 1.0)
+			_touch_last_pos = de.position
+			if not _touch_swiped_dash:
+				var dy: float = de.position.y - _touch_start_pos.y
+				var elapsed_ms: int = Time.get_ticks_msec() - _touch_start_ms
+				if dy < -65.0 and elapsed_ms <= 300:
+					_touch_swiped_dash = true
+					drop_held = false
+					dash_pressed = true
