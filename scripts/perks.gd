@@ -3,6 +3,7 @@ extends RefCounted
 
 static func make_base_stats() -> Dictionary:
 	return {
+		"max_hearts": 1,
 		"has_jump": false,
 		"has_dash": false,
 		"air_dashes": 0,
@@ -18,10 +19,17 @@ static func make_base_stats() -> Dictionary:
 static func all_perks() -> Array[Dictionary]:
 	return [
 		{
+			"id": "max_heart",
+			"title": "Aqua Heart",
+			"tag": "SURVIVAL",
+			"desc": "+1 Max Heart and immediately restore +1 Heart.",
+			"max": 4,
+		},
+		{
 			"id": "unlock_jump",
 			"title": "Droplet Hop",
 			"tag": "ABILITY",
-			"desc": "Unlock a modest JUMP button (60% hop) for clean crest clearance.",
+			"desc": "Unlock a crisp JUMP button for clean crest & obstacle clearance.",
 			"max": 1,
 		},
 		{
@@ -57,14 +65,14 @@ static func all_perks() -> Array[Dictionary]:
 			"id": "magnet",
 			"title": "Aqua Magnet",
 			"tag": "UTILITY",
-			"desc": "+4.0m pickup attraction radius for star coins.",
+			"desc": "+4.0m pickup attraction radius for bubbles.",
 			"max": 4,
 		},
 		{
 			"id": "coin_mult",
-			"title": "Gold Rush",
+			"title": "Bubble Rush",
 			"tag": "SCORE",
-			"desc": "+0.5x coin value multiplier for the rest of the run.",
+			"desc": "+0.5x bubble value multiplier for the rest of the run.",
 			"max": 4,
 		},
 		{
@@ -95,6 +103,8 @@ static func all_perks() -> Array[Dictionary]:
 static func apply_perk(stats: Dictionary, owned: Dictionary, perk_id: String) -> void:
 	owned[perk_id] = int(owned.get(perk_id, 0)) + 1
 	match perk_id:
+		"max_heart":
+			stats["max_hearts"] = int(stats.get("max_hearts", 1)) + 1
 		"unlock_jump":
 			stats["has_jump"] = true
 		"unlock_dash":

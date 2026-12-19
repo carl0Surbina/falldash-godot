@@ -64,10 +64,18 @@ var _bands_root: Node3D
 var _tree_scenes: Array[PackedScene] = []
 var _pending_trees: Array[Dictionary] = []
 
+# Tiny glossy dew drops left on brushed grass behind Gary!
+const DEW_POOL_SIZE: int = 36
+var _dew_mmi: MultiMeshInstance3D
+var _dew_slots: Array[Dictionary] = []
+var _dew_next_idx: int = 0
+var _dew_spawn_acc: float = 0.0
+
 func _ready() -> void:
 	_init_materials_and_assets()
 	_init_containers()
 	_init_chunk_pool()
+	_init_dew_pool()
 
 func _exit_tree() -> void:
 	_drain_worker_tasks()
@@ -305,6 +313,90 @@ func _init_chunk_pool() -> void:
 		add_child(fmi)
 		_far_chunks.append({"node": fmi, "index": -99999})
 
+func _init_dew_pool() -> void:
+	_dew_mmi = MultiMeshInstance3D.new()
+	_dew_mmi.name = "GrassDewDrops"
+	_dew_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var sp := SphereMesh.new()
+	sp.radius = 0.14
+	sp.height = 0.24
+	sp.radial_segments = 10
+	sp.rings = 6
+	var dmat := StandardMaterial3D.new()
+	dmat.albedo_color = Color(0.84, 0.99, 1.0, 0.78)
+	dmat.emission_enabled = true
+	dmat.emission = Color(0.72, 0.98, 1.0)
+	dmat.emission_energy_multiplier = 0.48
+	dmat.roughness = 0.04
+	dmat.metallic = 0.12
+	dmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_dew_mmi.material_override = dmat
+
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = sp
+	mm.instance_count = DEW_POOL_SIZE
+	mm.visible_instance_count = DEW_POOL_SIZE
+	for i in range(DEW_POOL_SIZE):
+		mm.set_instance_transform(i, Transform3D(Basis().scaled(Vector3.ZERO), Vector3(0.0, -999.0, 0.0)))
+		_dew_slots.append({"pos": Vector3(0.0, -999.0, 0.0), "age": 99.0, "life": 3.5, "base_sc": 1.0})
+	_dew_mmi.multimesh = mm
+	add_child(_dew_mmi)
+
+func clear_dew_drops() -> void:
+	if _dew_mmi == null or _dew_mmi.multimesh == null:
+		return
+	var mm := _dew_mmi.multimesh
+	for i in range(DEW_POOL_SIZE):
+		_dew_slots[i]["age"] = 99.0
+		mm.set_instance_transform(i, Transform3D(Basis().scaled(Vector3.ZERO), Vector3(0.0, -999.0, 0.0)))
+
+func spawn_and_update_dew(dt: float, player_pos: Vector3, grounded: bool, in_water: bool, speed: float) -> void:
+	if _dew_mmi == null or _dew_mmi.multimesh == null:
+		return
+	var mm := _dew_mmi.multimesh
+	if grounded and not in_water and speed > 10.0 and not is_near_water(player_pos.x, player_pos.z, 10.0):
+		_dew_spawn_acc += dt * clampf(speed * 0.45, 5.0, 16.0)
+		while _dew_spawn_acc >= 1.0:
+			_dew_spawn_acc -= 1.0
+			var idx: int = _dew_next_idx
+			_dew_next_idx = (_dew_next_idx + 1) % DEW_POOL_SIZE
+			var ox: float = randf_range(-1.6, 1.6)
+			var oz: float = randf_range(0.6, 2.2)
+			var wx: float = player_pos.x + ox
+			var wz: float = player_pos.z + oz
+			var wy: float = height_at(wx, wz) + randf_range(0.28, 0.62)
+			_dew_slots[idx] = {
+				"pos": Vector3(wx, wy, wz),
+				"age": 0.0,
+				"life": randf_range(2.8, 3.8),
+				"base_sc": randf_range(0.75, 1.35),
+			}
+
+	for i in range(DEW_POOL_SIZE):
+		var sl: Dictionary = _dew_slots[i]
+		var age: float = float(sl["age"])
+		var life: float = float(sl["life"])
+		if age < life:
+			age += dt
+			sl["age"] = age
+			var t_rem: float = clampf(1.0 - age / life, 0.0, 1.0)
+			var sc: float = float(sl["base_sc"]) * smoothstep(0.0, 0.25, t_rem) * smoothstep(0.0, 0.12, age)
+			mm.set_instance_transform(i, Transform3D(Basis().scaled(Vector3(sc, sc * 0.85, sc)), sl["pos"]))
+		elif age < 90.0:
+			sl["age"] = 99.0
+			mm.set_instance_transform(i, Transform3D(Basis().scaled(Vector3.ZERO), Vector3(0.0, -999.0, 0.0)))
+
+func update_grass_interaction(gary_pos: Vector3, gary_vel: Vector3, squash_imp: float, trail: Array[Vector4]) -> void:
+	if _blade_mat == null:
+		return
+	_blade_mat.set_shader_parameter("gary_pos", gary_pos)
+	_blade_mat.set_shader_parameter("gary_vel", gary_vel)
+	_blade_mat.set_shader_parameter("gary_squash", squash_imp)
+	for i in range(5):
+		var v: Vector4 = trail[i] if i < trail.size() else Vector4(0.0, -999.0, 0.0, 0.0)
+		_blade_mat.set_shader_parameter("trail_%d" % i, v)
+
 func apply_biome_blend(b_a: Dictionary, b_b: Dictionary, trans_d_start: float, trans_d_end: float, water_t: float) -> void:
 	if _grass_mat:
 		_grass_mat.set_shader_parameter("sun_crest_gold", b_a["grass_crest"])
@@ -351,6 +443,7 @@ func build_endless_run(run_seed: int = 1) -> void:
 			n.queue_free()
 	_pending_trees.clear()
 	_bands.clear()
+	clear_dew_drops()
 	water_pools.clear()
 	rideables.clear()
 	tree_trunks.clear()
@@ -390,22 +483,49 @@ func _prime_initial_chunks(player_z: float) -> void:
 func center_x(d: float) -> float:
 	return sin(d * 0.0085 + float(stage_seed % 37) * 0.17) * 14.0 + cos(d * 0.0038) * 9.0
 
-func _base_height_at(x: float, z: float) -> float:
-	# Pure smooth analytical rolling hills (zero jagged knolls, O(1) cost, works to infinity!)
-	var d: float = -z
-	var base_drop: float = -d * 0.112
-	var wave1: float = sin(d * 0.044 + 0.6) * 5.6 + sin(d * 0.021 - 0.5) * 4.4
-	var wave2: float = cos(d * 0.013 + 0.9) * 3.1
-	var lateral_dx: float = x - center_x(d)
-	var bowl: float = minf(18.0, (lateral_dx * lateral_dx) * 0.0026)
-	var cross_roll: float = sin(x * 0.040 + d * 0.015) * 2.3 + cos(x * 0.025 - d * 0.020) * 1.7
-	var gentle_swell: float = sin(x * 0.022 + d * 0.031 + 1.4) * 1.8
+func _ramp_boost_at(x: float, d: float) -> float:
+	# Periodic sculpted speed-building dip -> kicker launch ramp (~185m spacing, strictly clear of rivers!)
+	if d < 85.0:
+		return 0.0
+	var spacing: float = 185.0
+	var slot: int = int(floor((d - 115.0) / spacing))
+	if slot < 0:
+		return 0.0
+	var ramp_d: float = 115.0 + float(slot) * spacing + 42.0
+	var dd: float = d - ramp_d
+	if absf(dd) > 48.0:
+		return 0.0
+	# Skip kicker if too close to any river center so riverbanks stay silky-smooth
+	var approx_r: int = maxi(0, int(floor((ramp_d - RIVER_FIRST_D) / RIVER_SPACING)))
+	for rs in range(maxi(0, approx_r - 1), approx_r + 2):
+		var rd: float = RIVER_FIRST_D + float(rs) * RIVER_SPACING
+		if absf(ramp_d - rd) < 78.0:
+			return 0.0
+	var dx: float = x - center_x(ramp_d)
+	var lat_w: float = exp(-(dx * dx) / (26.0 * 26.0))
+	if lat_w < 0.02:
+		return 0.0
+	# Smooth valley dip ahead of ramp (-3.2m at dd=-20m) feeding into a sculpted launch kicker (+4.4m at dd=+12m)!
+	var dip: float = -3.2 * exp(-((dd + 20.0) * (dd + 20.0)) / (16.0 * 16.0))
+	var kicker: float = 4.4 * exp(-((dd - 12.0) * (dd - 12.0)) / (11.5 * 11.5))
+	return (dip + kicker) * lat_w
 
-	var h: float = base_drop + wave1 + wave2 + bowl + cross_roll + gentle_swell
+func _base_height_at(x: float, z: float) -> float:
+	# v0.8.0: Pronounced downhill chutes + sculpted speed-dip launch kickers for natural high speed & huge air!
+	var d: float = -z
+	var base_drop: float = -d * 0.145
+	var wave1: float = sin(d * 0.039 + 0.6) * 8.0 + sin(d * 0.019 - 0.5) * 5.6
+	var wave2: float = cos(d * 0.012 + 0.9) * 3.6
+	var lateral_dx: float = x - center_x(d)
+	var bowl: float = minf(20.0, (lateral_dx * lateral_dx) * 0.0028)
+	var cross_roll: float = sin(x * 0.038 + d * 0.015) * 2.4 + cos(x * 0.024 - d * 0.020) * 1.8
+	var gentle_swell: float = sin(x * 0.022 + d * 0.031 + 1.4) * 1.9
+
+	var h: float = base_drop + wave1 + wave2 + bowl + cross_roll + gentle_swell + _ramp_boost_at(x, d)
 
 	if d < 28.0:
 		var smooth_b: float = _quintic(d / 28.0)
-		h = lerpf(-d * 0.08, h, smooth_b)
+		h = lerpf(-d * 0.10, h, smooth_b)
 	return h
 
 func _river_for_slot(slot_idx: int) -> Dictionary:
@@ -1241,6 +1361,23 @@ func check_tree_trunk_hit(pos: Vector3) -> Dictionary:
 		if dx * dx + dz * dz < rad * rad:
 			if pos.y >= float(tr["base_y"]) - 0.5 and pos.y <= float(tr["top_y"]):
 				return {"hit": true, "x": float(tr["x"]), "z": float(tr["z"]), "radius": rad}
+	return {"hit": false}
+
+func check_boulder_crash(pos: Vector3, vel_y: float) -> Dictionary:
+	# Crashing into a boulder from the side/front when NOT coming down onto its top costs 1 heart!
+	for r in rideables:
+		var dz: float = pos.z - float(r["z"])
+		var rad: float = float(r["radius"]) * 0.86
+		if absf(dz) > rad + 1.2:
+			continue
+		var dx: float = pos.x - float(r["x"])
+		if dx * dx + dz * dz < (rad + 0.65) * (rad + 0.65):
+			var ty: float = float(r["top_y"])
+			# If coming downward onto the top surface, let get_rideable_surface bounce Gary cleanly!
+			if vel_y <= -1.0 and pos.y >= ty - 0.55:
+				continue
+			if pos.y < ty - 0.25:
+				return {"hit": true, "x": float(r["x"]), "z": float(r["z"]), "radius": rad}
 	return {"hit": false}
 
 func get_rideable_surface(x: float, y: float, z: float) -> Dictionary:

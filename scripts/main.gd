@@ -13,8 +13,9 @@ const AIR_DRAG: float = 0.012
 const MIN_SPEED: float = 14.0
 const PERFECT_BOOST: float = 11.5
 const PERFECT_ANGLE_DEG: float = 30.0
-const MAX_CREST_LAUNCH_VY: float = 12.8
-const MAX_HEARTS: int = 3
+const MAX_CREST_LAUNCH_VY: float = 17.5
+const BASE__max_hp: int = 1
+const SETTINGS_PATH: String = "user://falldash_settings.cfg"
 const SKIM_MIN_SPEED_KMH: float = 120.0
 
 var course: TerrainCourse
@@ -118,7 +119,13 @@ var _stage_num: int = 1
 var _stats: Dictionary = {}
 var _owned_perks: Dictionary = {}
 var _coins: int = 0
-var _hp: int = MAX_HEARTS
+var _max_hp: int = BASE__max_hp
+var _hp: int = BASE__max_hp
+var _selected_fish: String = "gary"
+var _crash_timer: float = 0.0
+var _grass_squash: float = 0.0
+var _grass_trail: Array[Vector4] = []
+var _trail_acc: float = 0.0
 var _invuln_timer: float = 0.0
 
 var _pos: Vector3 = Vector3.ZERO
@@ -249,6 +256,11 @@ func _setup_nodes() -> void:
 	hud.restart_pressed.connect(_start_new_run)
 	hud.perk_selected.connect(_on_perk_selected)
 	hud.music_toggled.connect(func(on: bool) -> void: audio.set_music_enabled(on))
+	hud.fish_selected.connect(_on_fish_selected)
+	hud.switch_fish_pressed.connect(_on_switch_fish_pressed)
+	_load_fish_pref()
+	droplet.set_fish_type(_selected_fish)
+	hud.set_selected_fish(_selected_fish)
 	add_child(hud)
 
 	droplet.fish_leaped.connect(func() -> void: audio.play_fish_leap())
@@ -312,7 +324,7 @@ func _setup_preview_shot(mode: String) -> void:
 	_start_new_run()
 	_coins = 24
 	_hp = 3
-	hud.update_hearts(_hp, MAX_HEARTS)
+	hud.update_hearts(_hp, _max_hp)
 	var pool: Dictionary = course.get_first_water_pool()
 	var px: float = float(pool["x"]) if not pool.is_empty() else course.center_x(96.0)
 	var pz: float = float(pool["z"]) if not pool.is_empty() else -96.0
@@ -386,13 +398,38 @@ func _snap_camera_to_player() -> void:
 	cam.global_position = _cam_pos
 	_safe_look(_cam_look)
 
+func _load_fish_pref() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(SETTINGS_PATH) == OK:
+		_selected_fish = str(cfg.get_value("player", "fish_id", "gary"))
+
+func _on_fish_selected(fish_id: String) -> void:
+	_selected_fish = fish_id
+	droplet.set_fish_type(fish_id)
+	var cfg := ConfigFile.new()
+	cfg.set_value("player", "fish_id", fish_id)
+	cfg.save(SETTINGS_PATH)
+
+func _on_switch_fish_pressed() -> void:
+	droplet.reset_from_crash()
+	audio.set_bgm_ducked(false)
+	_state = "title"
+	hud.set_selected_fish(_selected_fish)
+	hud.show_title()
+
 func _start_new_run() -> void:
 	_stage_num = 1
 	_coins = 0
-	_hp = MAX_HEARTS
+	_max_hp = BASE__max_hp
+	_hp = BASE__max_hp
 	_invuln_timer = 0.0
+	_crash_timer = 0.0
+	_grass_squash = 0.0
+	_grass_trail.clear()
 	_owned_perks.clear()
 	_stats = Perks.make_base_stats()
+	droplet.reset_from_crash()
+	droplet.set_fish_type(_selected_fish)
 	_begin_stage(_stage_num)
 
 func _begin_stage(stage_num: int) -> void:
@@ -431,7 +468,7 @@ func _begin_stage(stage_num: int) -> void:
 	_snap_camera_to_player()
 
 	hud.set_abilities(bool(_stats["has_jump"]), bool(_stats["has_dash"]))
-	hud.update_hearts(_hp, MAX_HEARTS)
+	hud.update_hearts(_hp, _max_hp)
 	hud.show_gameplay()
 	_state = "play"
 
@@ -451,6 +488,11 @@ func _on_resume() -> void:
 func _on_perk_selected(perk_id: String) -> void:
 	# ZERO-RESET endless continuation: apply perk and resume at EXACT _pos, _vel, and _speed!
 	Perks.apply_perk(_stats, _owned_perks, perk_id)
+	var new_max: int = int(_stats.get("max_hearts", BASE__max_hp))
+	if new_max > _max_hp:
+		_max_hp = new_max
+		_hp = mini(_max_hp, _hp + 1)
+		hud.update_hearts(_hp, _max_hp)
 	audio.play_ring()
 	audio.set_bgm_ducked(false)
 	hud.set_abilities(bool(_stats["has_jump"]), bool(_stats["has_dash"]))
@@ -464,6 +506,8 @@ func _process(delta: float) -> void:
 
 	if _state == "title":
 		_update_attract(dt)
+	elif _state == "crashing":
+		_update_crashing(dt)
 	elif _state == "play":
 		if _screenshot_path != "":
 			droplet.global_position = _pos
@@ -504,6 +548,36 @@ func _update_attract(dt: float) -> void:
 	cam.global_position = _cam_pos
 	_safe_look(_cam_look)
 
+func _trigger_fatal_crash() -> void:
+	_state = "crashing"
+	_crash_timer = 0.0
+	_fast_skimming = false
+	_in_water = false
+	audio.play_tree_bloop()
+	audio.play_land(false, 1.0)
+	audio.update_continuous_loops(0.1, 0.0, false, false, false)
+	droplet.trigger_crash_splatter()
+	hud.set_hud_visible(false)
+
+func _update_crashing(dt: float) -> void:
+	_crash_timer += dt
+	var gy: float = course.surface_height_at(_pos.x, _pos.z)
+	_pos.y = lerpf(_pos.y, gy, minf(1.0, dt * 14.0))
+	droplet.global_position = _pos
+	droplet.update_flop(dt, gy)
+
+	# Keep camera gently framing the flopping fish & water splatter puddle!
+	var ang: float = _crash_timer * 0.45
+	var target_cam := Vector3(_pos.x + sin(ang) * 3.8, gy + 4.4, _pos.z + 8.6)
+	_cam_pos = _cam_pos.lerp(target_cam, minf(1.0, dt * 5.0))
+	cam.global_position = _cam_pos
+	_safe_look(Vector3(_pos.x, gy + 0.55, _pos.z))
+
+	if _crash_timer >= 1.65:
+		_state = "gameover"
+		audio.set_bgm_ducked(true)
+		hud.show_gameover(_stage_num, _coins, int(round(maxf(0.0, -_pos.z))))
+
 func _update_gameplay(dt: float) -> void:
 	if _invuln_timer > 0.0:
 		_invuln_timer = maxf(0.0, _invuln_timer - dt)
@@ -523,15 +597,31 @@ func _update_gameplay(dt: float) -> void:
 		dash_p = false
 		rem -= step
 
-	# Tree trunk collision check: "bloop" + outward water droplets + knockback + -1 heart!
+	# Obstacle collision check (trees + side/front boulder crashes): costs 1 heart -> water splatter + fish flop at 0 HP!
 	if _invuln_timer <= 0.0:
-		var tree_hit: Dictionary = course.check_tree_trunk_hit(_pos)
-		if bool(tree_hit.get("hit", false)):
-			_handle_tree_collision(tree_hit)
+		var obs_hit: Dictionary = course.check_tree_trunk_hit(_pos)
+		if not bool(obs_hit.get("hit", false)):
+			obs_hit = course.check_boulder_crash(_pos, _vel.y)
+		if bool(obs_hit.get("hit", false)):
+			_handle_tree_collision(obs_hit)
 			if _state != "play":
 				return
 
 	course.update_chunks(_pos.z)
+	# Interactive swaying grass wake + landing squash + glossy grass dew drops!
+	_grass_squash = maxf(0.0, _grass_squash - dt * 2.8)
+	_trail_acc += dt
+	if _grounded and not _in_water and _trail_acc >= 0.055:
+		_trail_acc = 0.0
+		_grass_trail.push_front(Vector4(_pos.x, _pos.y, _pos.z, 1.0))
+		if _grass_trail.size() > 5:
+			_grass_trail.resize(5)
+	for ti in range(_grass_trail.size()):
+		var tv: Vector4 = _grass_trail[ti]
+		tv.w = maxf(0.0, tv.w - dt * 2.2)
+		_grass_trail[ti] = tv
+	course.update_grass_interaction(_pos, _vel, _grass_squash, _grass_trail)
+	course.spawn_and_update_dew(dt, _pos, _grounded, _in_water, _speed)
 	skyline.update_skyline(dt, _pos, course.center_x(-_pos.z))
 	var gy: float = course.surface_height_at(_pos.x, _pos.z)
 	droplet.global_position = _pos
@@ -558,11 +648,16 @@ func _update_gameplay(dt: float) -> void:
 
 	var zone_start_d: float = _next_gate_d - TerrainCourse.ZONE_LEN
 	var progress: float = clampf((d_now - zone_start_d) / TerrainCourse.ZONE_LEN, 0.0, 1.0)
-	hud.update_stats(_stage_num, progress, int(round(speed_kmh)), _coins, _dash_cd / DASH_COOLDOWN, biome_name)
+	hud.update_stats(_stage_num, progress, int(round(speed_kmh)), _coins, _dash_cd / DASH_COOLDOWN, biome_name, int(round(d_now)))
 
 	if d_now >= _next_gate_d:
 		_next_gate_d += TerrainCourse.ZONE_LEN
 		_stage_num += 1
+		# Zone Milestone Heal: restore +1 heart if below max_hearts!
+		if _hp < _max_hp:
+			_hp = mini(_max_hp, _hp + 1)
+			hud.update_hearts(_hp, _max_hp)
+			hud.show_toast("+1 ♥ ZONE HEAL")
 		_state = "perk"
 		audio.play_biome_gate()
 		audio.set_bgm_ducked(true)
@@ -573,21 +668,20 @@ func _update_gameplay(dt: float) -> void:
 func _handle_tree_collision(tree: Dictionary) -> void:
 	_hp = maxi(0, _hp - 1)
 	_invuln_timer = 1.5
+	hud.update_hearts(_hp, _max_hp)
+
+	if _hp <= 0:
+		_trigger_fatal_crash()
+		return
+
 	audio.play_tree_bloop()
 	droplet.trigger_tree_splash()
-	hud.update_hearts(_hp, MAX_HEARTS)
-
-	# Deflect cleanly away from tree trunk
 	var push_dir: float = 1.0 if _pos.x >= float(tree["x"]) else -1.0
 	_pos.x += push_dir * 2.2
 	_lat_vel = push_dir * 12.0
 	_speed = maxf(MIN_SPEED, _speed * 0.76)
 	_vel = Vector3(_lat_vel, maxf(_vel.y, 4.0), -_speed)
 	hud.show_toast("BLOOP! -1 ♥")
-
-	if _hp <= 0:
-		_state = "gameover"
-		hud.show_gameover(_stage_num, _coins)
 
 func _handle_river_dissolve() -> void:
 	_dissolve_pct = 0.0
@@ -600,12 +694,11 @@ func _handle_river_dissolve() -> void:
 	audio.play_tree_bloop()
 	audio.play_fish_reentry()
 	droplet.trigger_tree_splash()
-	hud.update_hearts(_hp, MAX_HEARTS)
+	hud.update_hearts(_hp, _max_hp)
 	hud.show_toast("DISSOLVED! -1 ♥")
 
 	if _hp <= 0:
-		_state = "gameover"
-		hud.show_gameover(_stage_num, _coins)
+		_trigger_fatal_crash()
 		return
 
 	# Pop Gary cleanly forward & up onto the far riverbank with restored droplet & safe momentum!
@@ -767,6 +860,7 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 			_grounded = true
 			var slope: float = course.surface_slope_at(_pos.x, _pos.z)
 			var impact: float = absf(_vel.y)
+			_grass_squash = clampf(impact / 22.0, 0.35, 1.0)
 
 			var v_dir := Vector2(-_vel.z, _vel.y).normalized()
 			var g_dir := Vector2(1.0, slope).normalized()
