@@ -24,6 +24,9 @@ const ZONE_LEN: float = 1800.0
 const RIVER_SPACING: float = 680.0
 const RIVER_FIRST_D: float = 340.0
 const RIVER_HALF_SPAN_X: float = 88.0
+const BIOME_COUNT: int = 5
+const DESERT_BIOME_IDX: int = 4
+var start_biome_idx: int = 0
 
 var course_length: float = ZONE_LEN
 var finish_z: float = -ZONE_LEN
@@ -54,6 +57,16 @@ var _glb_flower_meshes: Array[Mesh] = []
 var _glb_sunflower_mesh: Mesh
 var _glb_ramp_rock_mesh: Mesh
 var _glb_rock_meshes: Array[Mesh] = []
+var _glb_desert_rock_meshes: Array[Mesh] = []
+# v0.11.0: Glossy Frutiger Aero curved glass ramps, bouncy aero domes & giant 2000s set-pieces
+var _glass_ramp_mesh: ArrayMesh
+var _glass_ramp_mat: ShaderMaterial
+var _bounce_dome_mesh: ArrayMesh
+var _bounce_dome_mat: ShaderMaterial
+var _bounce_rim_mesh: TorusMesh
+var _bounce_rim_mat: StandardMaterial3D
+var _dome_ripple_mat: ShaderMaterial
+var _setpiece_meshes: Dictionary = {}
 var _water_mat: ShaderMaterial
 var _ring_mat: ShaderMaterial
 var _pickup_mat: ShaderMaterial
@@ -271,6 +284,30 @@ func _init_materials_and_assets() -> void:
 	_pickup_mat = ShaderMaterial.new()
 	_pickup_mat.shader = load("res://shaders/soap_bubble.gdshader")
 
+	_glass_ramp_mat = ShaderMaterial.new()
+	_glass_ramp_mat.shader = load("res://shaders/aqua_glass_ramp.gdshader")
+	_glass_ramp_mesh = _build_curved_glass_ramp_mesh()
+
+	_bounce_dome_mat = ShaderMaterial.new()
+	_bounce_dome_mat.shader = load("res://shaders/aero_bounce_dome.gdshader")
+	_bounce_dome_mesh = _build_aero_bounce_dome_mesh()
+
+	_bounce_rim_mesh = TorusMesh.new()
+	_bounce_rim_mesh.inner_radius = 4.45
+	_bounce_rim_mesh.outer_radius = 5.05
+	_bounce_rim_mesh.rings = 32
+	_bounce_rim_mesh.ring_segments = 14
+	_bounce_rim_mat = StandardMaterial3D.new()
+	_bounce_rim_mat.albedo_color = Color(0.72, 0.98, 1.0)
+	_bounce_rim_mat.emission_enabled = true
+	_bounce_rim_mat.emission = Color(0.32, 0.94, 1.0)
+	_bounce_rim_mat.emission_energy_multiplier = 0.85
+	_bounce_rim_mat.roughness = 0.12
+	_bounce_rim_mat.metallic = 0.18
+
+	_dome_ripple_mat = ShaderMaterial.new()
+	_dome_ripple_mat.shader = load("res://shaders/bubble_pop_ring.gdshader")
+
 	_pickup_mesh = SphereMesh.new()
 	_pickup_mesh.radius = 0.62
 	_pickup_mesh.height = 1.24
@@ -355,6 +392,58 @@ func _load_glb_mesh(path: String, lift: float) -> Mesh:
 	return mesh
 
 
+func _load_glb_mesh_tinted(path: String, tint: Color, lift: float) -> Mesh:
+	var m := _load_glb_mesh(path, lift)
+	if m == null:
+		return null
+	for s in range(m.get_surface_count()):
+		var mat := m.surface_get_material(s)
+		if mat is BaseMaterial3D:
+			var bm := (mat as BaseMaterial3D).duplicate() as BaseMaterial3D
+			bm.albedo_color = Color(0.82, 0.44, 0.20)
+			bm.emission_texture = null
+			bm.emission = Color(0.62, 0.30, 0.12)
+			bm.emission_energy_multiplier = 0.22
+			m.surface_set_material(s, bm)
+	return m
+
+func _load_glb_setpiece_mesh(path: String) -> Mesh:
+	if not ResourceLoader.exists(path):
+		push_warning("Missing setpiece GLB: %s" % path)
+		return null
+	var ps := load(path) as PackedScene
+	if ps == null:
+		return null
+	var inst := ps.instantiate()
+	var mi := _find_mesh_instance(inst)
+	var mesh: Mesh = null
+	if mi != null:
+		mesh = mi.mesh.duplicate() as Mesh
+		for s in range(mesh.get_surface_count()):
+			var src_m: Material = mi.get_active_material(s)
+			if src_m is BaseMaterial3D:
+				var bm := (src_m as BaseMaterial3D).duplicate() as BaseMaterial3D
+				# Glossy sunlit Frutiger Aero toy/retro plastic clearcoat feel!
+				bm.metallic = minf(bm.metallic, 0.14)
+				bm.metallic_specular = 0.72
+				bm.roughness = clampf(bm.roughness * 0.55, 0.14, 0.34)
+				bm.emission_enabled = true
+				if bm.albedo_texture != null:
+					bm.emission_texture = bm.albedo_texture
+					bm.emission = Color(1.0, 1.0, 1.0)
+				else:
+					bm.emission = bm.albedo_color
+				bm.emission_energy_multiplier = 0.22
+				mesh.surface_set_material(s, bm)
+	inst.free()
+	return mesh
+
+func _biome_idx_at_d(d: float) -> int:
+	return (start_biome_idx + int(floor(maxf(0.0, d) / ZONE_LEN))) % BIOME_COUNT
+
+func is_desert_at_d(d: float) -> bool:
+	return _biome_idx_at_d(d) == DESERT_BIOME_IDX
+
 func _load_glb_props() -> void:
 	for p in ["palm_tree", "palm_tree_b", "palm_tree_c"]:
 		var m := _load_glb_mesh("res://assets/models/%s.glb" % p, 0.16)
@@ -370,7 +459,18 @@ func _load_glb_props() -> void:
 		var rm := _load_glb_mesh("res://assets/models/%s.glb" % r, 0.30)
 		if rm != null:
 			_glb_rock_meshes.append(rm)
-	print("GLB_PROPS_LOADED palms=%d flowers=%d sunflower=%s ramp=%s rocks=%d" % [_glb_palm_meshes.size(), _glb_flower_meshes.size(), str(_glb_sunflower_mesh != null), str(_glb_ramp_rock_mesh != null), _glb_rock_meshes.size()])
+	# Warm sunlit terracotta-sandstone rock variants for the Golden Desert level
+	for r in ["stylized_rock_b", "stylized_rock_c", "ramp_rock"]:
+		var drm := _load_glb_mesh_tinted("res://assets/models/%s.glb" % r, Color(0.88, 0.60, 0.36), 0.24)
+		if drm != null:
+			_glb_desert_rock_meshes.append(drm)
+
+	# Giant 2000s / Frutiger Aero interactive set-pieces (real CC-BY GLB models, see CREDITS.md)
+	for sp_key in ["duck", "beachball", "surfboard", "crt", "boombox"]:
+		var sm := _load_glb_setpiece_mesh("res://assets/models/setpiece_%s.glb" % sp_key)
+		if sm != null:
+			_setpiece_meshes[sp_key] = sm
+	print("GLB_PROPS_LOADED palms=%d flowers=%d sunflower=%s ramp=%s rocks=%d setpieces=%d" % [_glb_palm_meshes.size(), _glb_flower_meshes.size(), str(_glb_sunflower_mesh != null), str(_glb_ramp_rock_mesh != null), _glb_rock_meshes.size(), _setpiece_meshes.size()])
 
 func _init_containers() -> void:
 	_bands_root = Node3D.new()
@@ -523,6 +623,18 @@ func apply_biome_blend(b_a: Dictionary, b_b: Dictionary, trans_d_start: float, t
 		_grass_mat.set_shader_parameter("next_wet_sand", b_b["sand_wet"])
 		_grass_mat.set_shader_parameter("trans_d_start", trans_d_start)
 		_grass_mat.set_shader_parameter("trans_d_end", trans_d_end)
+		var da: float = 1.0 if bool(b_a.get("is_desert", false)) else 0.0
+		var db: float = 1.0 if bool(b_b.get("is_desert", false)) else 0.0
+		_grass_mat.set_shader_parameter("desert_a", da)
+		_grass_mat.set_shader_parameter("desert_b", db)
+		var dt_blend: float = lerpf(da, db, water_t)
+		if _glass_ramp_mat:
+			_glass_ramp_mat.set_shader_parameter("desert_tint", dt_blend)
+		if _bounce_dome_mat:
+			_bounce_dome_mat.set_shader_parameter("desert_tint", dt_blend)
+		if _bounce_rim_mat:
+			_bounce_rim_mat.albedo_color = Color(0.72, 0.98, 1.0).lerp(Color(1.0, 0.92, 0.65), dt_blend)
+			_bounce_rim_mat.emission = Color(0.32, 0.94, 1.0).lerp(Color(1.0, 0.78, 0.34), dt_blend)
 	if _blade_mat:
 		# Share EXACT terrain color uniforms so blade roots (v_height 0.0..0.32) dissolve 100% invisibly!
 		_blade_mat.set_shader_parameter("sun_crest_gold", b_a["grass_crest"])
@@ -604,51 +716,51 @@ func center_x(d: float) -> float:
 	return sin(d * 0.0085 + float(stage_seed % 37) * 0.17) * 14.0 + cos(d * 0.0038) * 9.0
 
 func _ramp_boost_at(x: float, d: float) -> float:
-	# Periodic sculpted speed-building dip -> kicker launch ramp (~185m spacing, strictly clear of rivers!)
-	if d < 85.0:
+	# v0.11.0 Haste-style sweeping speed-dip -> tall rounded crest launch ramp (~195m spacing, strictly clear of rivers!)
+	if d < 80.0:
 		return 0.0
-	var spacing: float = 185.0
-	var slot: int = int(floor((d - 115.0) / spacing))
+	var spacing: float = 195.0
+	var slot: int = int(floor((d - 110.0) / spacing))
 	if slot < 0:
 		return 0.0
-	var ramp_d: float = 115.0 + float(slot) * spacing + 42.0
+	var ramp_d: float = 110.0 + float(slot) * spacing + 46.0
 	var dd: float = d - ramp_d
-	if absf(dd) > 48.0:
+	if absf(dd) > 58.0:
 		return 0.0
-	# Skip kicker if too close to any river center so riverbanks stay silky-smooth
-	var approx_r: int = maxi(0, int(floor((ramp_d - RIVER_FIRST_D) / RIVER_SPACING)))
-	for rs in range(maxi(0, approx_r - 1), approx_r + 2):
-		var rd: float = RIVER_FIRST_D + float(rs) * RIVER_SPACING
-		if absf(ramp_d - rd) < 78.0:
-			return 0.0
+	if not is_desert_at_d(ramp_d):
+		var approx_r: int = maxi(0, int(floor((ramp_d - RIVER_FIRST_D) / RIVER_SPACING)))
+		for rs in range(maxi(0, approx_r - 1), approx_r + 2):
+			var rd: float = RIVER_FIRST_D + float(rs) * RIVER_SPACING
+			if absf(ramp_d - rd) < 80.0:
+				return 0.0
 	var dx: float = x - center_x(ramp_d)
-	var lat_w: float = exp(-(dx * dx) / (26.0 * 26.0))
+	var lat_w: float = exp(-(dx * dx) / (30.0 * 30.0))
 	if lat_w < 0.02:
 		return 0.0
-	# Rare MEGA-HILL giant crest (~every 4th kicker slot = ~740-920m) for huge thrilling big-air drops!
-	var is_mega: bool = (slot > 0 and (slot % 4) == 2)
-	var dip_amp: float = -4.6 if is_mega else -3.2
-	var kick_amp: float = 8.4 if is_mega else 4.6
-	var dip: float = dip_amp * exp(-((dd + 20.0) * (dd + 20.0)) / (16.5 * 16.5))
-	var kicker: float = kick_amp * exp(-((dd - 12.0) * (dd - 12.0)) / (12.0 * 12.0))
+	# Sweeping mega-crest every 3rd kicker for giant panoramic air & deep dive valleys!
+	var is_mega: bool = (slot > 0 and (slot % 3) == 1)
+	var dip_amp: float = -5.4 if is_mega else -3.6
+	var kick_amp: float = 10.6 if is_mega else 5.8
+	var dip: float = dip_amp * exp(-((dd + 24.0) * (dd + 24.0)) / (20.5 * 20.5))
+	var kicker: float = kick_amp * exp(-((dd - 14.0) * (dd - 14.0)) / (15.5 * 15.5))
 	return (dip + kicker) * lat_w
 
 func _base_height_at(x: float, z: float) -> float:
-	# v0.8.0: Pronounced downhill chutes + sculpted speed-dip launch kickers for natural high speed & huge air!
+	# v0.11.0: Big, smooth, deep Haste-style rolling waves & sweeping Journey dunes (zero choppy micro-bumps!)
 	var d: float = -z
-	var base_drop: float = -d * 0.145
-	var wave1: float = sin(d * 0.039 + 0.6) * 8.0 + sin(d * 0.019 - 0.5) * 5.6
-	var wave2: float = cos(d * 0.012 + 0.9) * 3.6 + sin(d * 0.084 + 0.35) * 1.75
+	var base_drop: float = -d * 0.162
+	var wave1: float = sin(d * 0.028 + 0.55) * 12.2 + sin(d * 0.0145 - 0.45) * 7.8
+	var wave2: float = cos(d * 0.0095 + 0.9) * 4.4 + sin(d * 0.046 + 0.25) * 2.1
 	var lateral_dx: float = x - center_x(d)
-	var bowl: float = minf(20.0, (lateral_dx * lateral_dx) * 0.0028)
-	var cross_roll: float = sin(x * 0.038 + d * 0.015) * 2.4 + cos(x * 0.024 - d * 0.020) * 1.8
-	var gentle_swell: float = sin(x * 0.022 + d * 0.031 + 1.4) * 1.9
+	var bowl: float = minf(24.0, (lateral_dx * lateral_dx) * 0.0026)
+	var cross_roll: float = sin(x * 0.026 + d * 0.011) * 2.8 + cos(x * 0.018 - d * 0.014) * 2.0
+	var gentle_swell: float = sin(x * 0.017 + d * 0.022 + 1.4) * 1.9
 
 	var h: float = base_drop + wave1 + wave2 + bowl + cross_roll + gentle_swell + _ramp_boost_at(x, d)
 
 	if d < 28.0:
 		var smooth_b: float = _quintic(d / 28.0)
-		h = lerpf(-d * 0.10, h, smooth_b)
+		h = lerpf(-d * 0.12, h, smooth_b)
 	return h
 
 func _river_for_slot(slot_idx: int) -> Dictionary:
@@ -1041,7 +1153,10 @@ func _compute_near_chunk_data(chunk_idx: int, gen: int) -> Dictionary:
 			var cell_id: int = iz_g * gx_n + ix_g
 			var wz: float = z_start - (float(iz_g) + rng.randf_range(0.12, 0.88)) * dz_cell
 			var d_pt: float = maxf(0.0, -wz)
-			var zone_i: int = int(floor(d_pt / ZONE_LEN)) % 4
+			var zone_i: int = _biome_idx_at_d(d_pt)
+			# Golden Desert (Biome 4): ZERO grass on sweeping Journey dunes!
+			if zone_i == DESERT_BIOME_IDX:
+				continue
 			# Crystal Alpine (Biome 3, snowy) has way less grass (~12% sparse frosty tufts peeking through snow)!
 			if zone_i == 3 and _hash_f(cell_id, chunk_idx + 313) > 0.12:
 				continue
@@ -1272,15 +1387,19 @@ func _spawn_band(band_idx: int, immediate_trees: bool = false) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = stage_seed + band_idx * 4999 + 131
 
-	# 1. Organic meandering sideways rivers whose center falls in [d_start, d_end)
-	var s_min: int = maxi(0, int(floor((d_start - RIVER_FIRST_D) / RIVER_SPACING)) - 1)
-	var s_max: int = int(ceil((d_end - RIVER_FIRST_D) / RIVER_SPACING)) + 1
-	for s in range(s_min, s_max + 1):
-		var r: Dictionary = _river_for_slot(s)
-		var rd_c: float = -float(r["z0"])
-		if rd_c >= d_start and rd_c < d_end:
-			b_lagoons.append(r)
-			_spawn_river_mesh(root, r)
+	var zone_b: int = _biome_idx_at_d(d_start + BAND_LEN * 0.5)
+	var is_desert_band: bool = (zone_b == DESERT_BIOME_IDX)
+
+	# 1. Organic meandering sideways rivers whose center falls in [d_start, d_end) (skipped in Golden Desert!)
+	if not is_desert_band:
+		var s_min: int = maxi(0, int(floor((d_start - RIVER_FIRST_D) / RIVER_SPACING)) - 1)
+		var s_max: int = int(ceil((d_end - RIVER_FIRST_D) / RIVER_SPACING)) + 1
+		for s in range(s_min, s_max + 1):
+			var r: Dictionary = _river_for_slot(s)
+			var rd_c: float = -float(r["z0"])
+			if rd_c >= d_start and rd_c < d_end and not is_desert_at_d(rd_c):
+				b_lagoons.append(r)
+				_spawn_river_mesh(root, r)
 
 	# 2. Trees & sculpted mossy river-boulders
 	var d: float = maxf(42.0, d_start + 8.0)
@@ -1294,7 +1413,7 @@ func _spawn_band(band_idx: int, immediate_trees: bool = false) -> void:
 				continue
 			if normal_at(px, pz).y < 0.80:
 				continue
-			if not _tree_scenes.is_empty():
+			if not is_desert_band and not _tree_scenes.is_empty():
 				var ts: PackedScene = _tree_scenes[rng.randi() % _tree_scenes.size()]
 				var sc: float = rng.randf_range(2.3, 3.5)
 				var gy: float = height_at(px, pz)
@@ -1324,8 +1443,9 @@ func _spawn_band(band_idx: int, immediate_trees: bool = false) -> void:
 				var rsc: float = rng.randf_range(0.62, 0.98)
 				var rgy: float = height_at(rx, rz)
 				var rmi := MeshInstance3D.new()
-				if not _glb_rock_meshes.is_empty():
-					rmi.mesh = _glb_rock_meshes[rng.randi() % _glb_rock_meshes.size()]
+				var rock_pool: Array[Mesh] = _glb_desert_rock_meshes if (is_desert_band and not _glb_desert_rock_meshes.is_empty()) else _glb_rock_meshes
+				if not rock_pool.is_empty():
+					rmi.mesh = rock_pool[rng.randi() % rock_pool.size()]
 				rmi.position = Vector3(rx, rgy - 0.28, rz)
 				rmi.rotation = Vector3(rng.randf_range(-0.06, 0.06), rng.randf_range(0.0, TAU), rng.randf_range(-0.06, 0.06))
 				rmi.scale = Vector3(rsc * 1.12, rsc * 0.92, rsc * 1.05)
@@ -1354,13 +1474,15 @@ func _spawn_band(band_idx: int, immediate_trees: bool = false) -> void:
 				_spawn_root_ramp_tree(root, Vector3(rcx0, rpy, rpz), b_rideables)
 		rp_d += rng.randf_range(76.0, 112.0)
 
-	# 2c. Sculpted Curved Palm Trees via MultiMesh (ONLY on sandy riverbanks in Aero Meadow & coastal Tropical Atoll — NEVER on dry hillcrests or Alpine snow!)
-	var zone_b: int = int(floor(maxf(0.0, d_start) / ZONE_LEN)) % 4
+	# 2b-v11. Elevated Curved Aqua-Glass Ramps, Bouncy Frutiger Aero Glass Domes & Giant 2000s Set-Pieces!
+	_spawn_v11_platforms_and_setpieces(root, d_start, d_end, b_rideables, rng)
+
+	# 2c. Sculpted Curved Palm Trees via MultiMesh (ONLY on sandy riverbanks in Aero Meadow & coastal Tropical Atoll!)
 	if zone_b == 0 or zone_b == 1:
 		_spawn_palms_band(root, d_start, d_end, zone_b, b_lagoons, rng)
 
-	# 2d. Multi-Petal Wildflowers, Coastal Ferns & Rare Sunlit Sunflowers (0 in Crystal Alpine!)
-	if zone_b != 3:
+	# 2d. Multi-Petal Wildflowers, Coastal Ferns & Rare Sunlit Sunflowers (0 in Crystal Alpine & Golden Desert!)
+	if zone_b != 3 and not is_desert_band:
 		_spawn_wildflowers_band(root, d_start, d_end, rng)
 		_spawn_coastal_ferns_band(root, d_start, d_end, zone_b, b_lagoons, rng)
 	if zone_b == 0:
@@ -1563,37 +1685,86 @@ func check_tree_trunk_hit(pos: Vector3) -> Dictionary:
 	return {"hit": false}
 
 func check_boulder_crash(pos: Vector3, vel_y: float) -> Dictionary:
-	# Crashing into a boulder from the side/front when NOT coming down onto its top costs 1 heart!
+	# Slamming head-on into steep solid rock / giant set-piece fronts triggers Bubble-POP crash!
+	# Grazing/landing cleanly onto tops, ramps, beach balls & bounce domes glides/bounces instead!
 	for r in rideables:
-		if bool(r.get("is_ramp", false)):
+		if bool(r.get("is_ramp", false)) or bool(r.get("is_dome", false)) or bool(r.get("is_bouncy", false)):
 			continue
 		var dz: float = pos.z - float(r["z"])
-		var rad: float = float(r["radius"]) * 0.86
-		if absf(dz) > rad + 1.2:
+		var rad: float = float(r["radius"]) * 0.84
+		if absf(dz) > rad + 1.4:
 			continue
 		var dx: float = pos.x - float(r["x"])
 		if dx * dx + dz * dz < (rad + 0.65) * (rad + 0.65):
 			var ty: float = float(r["top_y"])
-			# If coming downward onto the top surface, let get_rideable_surface bounce Gary cleanly!
-			if vel_y <= -1.0 and pos.y >= ty - 0.55:
+			# Bubble-Glide Advantage: generous top clearance so skimming/landing on top always glides/bounces!
+			if pos.y >= ty - 1.05:
 				continue
-			if pos.y < ty - 0.25:
-				return {"hit": true, "x": float(r["x"]), "z": float(r["z"]), "radius": rad}
+			if vel_y <= -1.0 and pos.y >= ty - 1.45:
+				continue
+			return {"hit": true, "x": float(r["x"]), "z": float(r["z"]), "radius": rad, "kind": str(r.get("kind", "rock"))}
 	return {"hit": false}
 
 func get_rideable_surface(x: float, y: float, z: float) -> Dictionary:
 	for r in rideables:
-		var dz: float = z - float(r["z"])
-		var rad: float = float(r["radius"])
-		if absf(dz) > rad + 1.5:
+		var kind: String = str(r.get("kind", ""))
+		if kind == "glass_ramp" or kind == "setpiece_surfboard":
+			# Oriented rectangular curved launch ramp check!
+			var rz: float = float(r["z"])
+			var half_len: float = float(r.get("half_len", 8.0))
+			var dz: float = z - rz
+			if absf(dz) > half_len + 1.0:
+				continue
+			var rx: float = float(r["x"])
+			var half_w: float = float(r.get("half_w", 5.0))
+			var dx: float = x - rx
+			if absf(dx) > half_w + 0.8:
+				continue
+			# Local progression t: 0 at entry (+half_len), 1 at launch lip (-half_len)
+			var t: float = clampf((half_len - dz) / maxf(1.0, 2.0 * half_len), 0.0, 1.0)
+			var surf_y: float = float(r["base_y"]) + float(r["rise_h"]) * (t * t * 0.72 + t * 0.28)
+			# Generous Bubble-Glide tolerance so mid-air skims catch ramps smoothly!
+			if y >= surf_y - 1.8 and y <= surf_y + 2.6:
+				var out: Dictionary = r.duplicate()
+				out["top_y"] = surf_y
+				return out
 			continue
-		var dx: float = x - float(r["x"])
-		if dx * dx + dz * dz <= rad * rad:
+
+		var dz2: float = z - float(r["z"])
+		var rad: float = float(r["radius"])
+		if absf(dz2) > rad + 1.6:
+			continue
+		var dx2: float = x - float(r["x"])
+		if dx2 * dx2 + dz2 * dz2 <= (rad + 0.5) * (rad + 0.5):
 			var ty: float = float(r["top_y"])
-			var tol: float = 2.4 if bool(r.get("is_ramp", false)) else 1.35
+			var tol: float = 2.8 if (bool(r.get("is_ramp", false)) or bool(r.get("is_dome", false)) or bool(r.get("is_bouncy", false))) else 1.85
 			if absf(y - ty) < tol:
 				return r
 	return {}
+
+func trigger_dome_bounce_fx(dome_entry: Dictionary) -> void:
+	var n := dome_entry.get("node", null) as Node3D
+	if n != null and is_instance_valid(n):
+		var tw := n.create_tween()
+		tw.tween_property(n, "scale", Vector3(1.24, 0.64, 1.24), 0.07).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tw.tween_property(n, "scale", Vector3(0.94, 1.16, 0.94), 0.11).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		tw.tween_property(n, "scale", Vector3.ONE, 0.14).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	# Expanding iridescent aqua ripple shockwave ring!
+	if n != null and is_instance_valid(n) and _dome_ripple_mat != null:
+		var rip := MeshInstance3D.new()
+		var rq := QuadMesh.new()
+		rq.size = Vector2(14.5, 14.5)
+		rq.orientation = PlaneMesh.FACE_Y
+		rip.mesh = rq
+		var rmat := _dome_ripple_mat.duplicate() as ShaderMaterial
+		rmat.set_shader_parameter("pop_progress", 0.02)
+		rip.material_override = rmat
+		rip.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		rip.position = Vector3(0.0, 2.2, 0.0)
+		n.add_child(rip)
+		var rtw := rip.create_tween()
+		rtw.tween_method(func(v: float) -> void: rmat.set_shader_parameter("pop_progress", v), 0.02, 1.0, 0.45)
+		rtw.tween_callback(rip.queue_free)
 
 func animate_items(dt: float, player_pos: Vector3, magnet_radius: float) -> Dictionary:
 	var coins_gained: int = 0
@@ -1649,7 +1820,8 @@ func _course_yaw_at(d: float) -> float:
 func _spawn_ramp_rock(parent: Node3D, pos: Vector3, b_rideables: Array[Dictionary]) -> void:
 	# Real CC0 Quaternius mossy stylized rock, sunlit, aligned with the downhill racing line (-Z forward).
 	var mi := MeshInstance3D.new()
-	mi.mesh = _glb_ramp_rock_mesh
+	var is_des: bool = is_desert_at_d(-pos.z)
+	mi.mesh = _glb_desert_rock_meshes[2] if (is_des and _glb_desert_rock_meshes.size() > 2) else _glb_ramp_rock_mesh
 	mi.position = Vector3(pos.x, pos.y - 0.55, pos.z)
 	mi.rotation = Vector3(deg_to_rad(-14.0), _course_yaw_at(-pos.z), 0.0)
 	mi.scale = Vector3(1.05, 0.78, 1.35)
@@ -1671,7 +1843,10 @@ func _spawn_ramp_rock(parent: Node3D, pos: Vector3, b_rideables: Array[Dictionar
 func _spawn_root_ramp_tree(parent: Node3D, pos: Vector3, b_rideables: Array[Dictionary]) -> void:
 	# Real CC0 stylized mossy rock slab replacing the old procedural root-ramp, aligned downhill.
 	var mi := MeshInstance3D.new()
-	if _glb_rock_meshes.size() > 1:
+	var is_des_r: bool = is_desert_at_d(-pos.z)
+	if is_des_r and _glb_desert_rock_meshes.size() > 1:
+		mi.mesh = _glb_desert_rock_meshes[1]
+	elif _glb_rock_meshes.size() > 1:
 		mi.mesh = _glb_rock_meshes[1]
 	else:
 		mi.mesh = _glb_ramp_rock_mesh
@@ -2221,3 +2396,297 @@ func _append_sphere_to_st(st: SurfaceTool, center: Vector3, radii: Vector3, segs
 			st.set_normal(n00); st.set_uv(uv_c); st.add_vertex(v00)
 			st.set_normal(n11); st.set_uv(uv_c); st.add_vertex(v11)
 			st.set_normal(n10); st.set_uv(uv_c); st.add_vertex(v10)
+
+# ==============================================================================
+# v0.11.0: Curved Aqua-Glass Ramps, Bouncy Frutiger Aero Domes & Giant 2000s Set-Pieces
+# ==============================================================================
+
+func _build_curved_glass_ramp_mesh() -> ArrayMesh:
+	# Smooth, high-segment curved Frutiger Aero aqua-glass ramp with beveled side rails & glass arch underside
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var half_w: float = 4.6
+	var half_len: float = 8.0
+	var rise_h: float = 4.2
+	var thick: float = 0.42
+	var segs_z: int = 20
+	var segs_x: int = 8
+
+	# Top & bottom curved glass deck
+	for iz in range(segs_z):
+		var t0: float = float(iz) / float(segs_z)
+		var t1: float = float(iz + 1) / float(segs_z)
+		var z0: float = lerpf(half_len, -half_len, t0)
+		var z1: float = lerpf(half_len, -half_len, t1)
+		var y0: float = rise_h * (t0 * t0 * 0.72 + t0 * 0.28)
+		var y1: float = rise_h * (t1 * t1 * 0.72 + t1 * 0.28)
+		for ix in range(segs_x):
+			var u0: float = float(ix) / float(segs_x)
+			var u1: float = float(ix + 1) / float(segs_x)
+			var x0: float = lerpf(-half_w, half_w, u0)
+			var x1: float = lerpf(-half_w, half_w, u1)
+			# Subtle concave side-rail lip along edges for sleek architectural glass profile
+			var lip0: float = 0.32 * pow(absf(u0 * 2.0 - 1.0), 4.0)
+			var lip1: float = 0.32 * pow(absf(u1 * 2.0 - 1.0), 4.0)
+			var p00 := Vector3(x0, y0 + lip0, z0)
+			var p10 := Vector3(x1, y0 + lip1, z0)
+			var p01 := Vector3(x0, y1 + lip0, z1)
+			var p11 := Vector3(x1, y1 + lip1, z1)
+			# Top surface
+			st.set_uv(Vector2(u0, t0)); st.add_vertex(p00)
+			st.set_uv(Vector2(u1, t0)); st.add_vertex(p10)
+			st.set_uv(Vector2(u1, t1)); st.add_vertex(p11)
+			st.set_uv(Vector2(u0, t0)); st.add_vertex(p00)
+			st.set_uv(Vector2(u1, t1)); st.add_vertex(p11)
+			st.set_uv(Vector2(u0, t1)); st.add_vertex(p01)
+			# Underside deck thickness
+			var b00 := Vector3(x0, y0 - thick, z0)
+			var b10 := Vector3(x1, y0 - thick, z0)
+			var b01 := Vector3(x0, y1 - thick, z1)
+			var b11 := Vector3(x1, y1 - thick, z1)
+			st.set_uv(Vector2(u0, t0)); st.add_vertex(b00)
+			st.set_uv(Vector2(u1, t1)); st.add_vertex(b11)
+			st.set_uv(Vector2(u1, t0)); st.add_vertex(b10)
+			st.set_uv(Vector2(u0, t0)); st.add_vertex(b00)
+			st.set_uv(Vector2(u0, t1)); st.add_vertex(b01)
+			st.set_uv(Vector2(u1, t1)); st.add_vertex(b11)
+
+	# Smooth glass side skirts
+	for side_s in [-1.0, 1.0]:
+		var sx: float = side_s * half_w
+		var su: float = 0.0 if side_s < 0.0 else 1.0
+		for iz in range(segs_z):
+			var t0: float = float(iz) / float(segs_z)
+			var t1: float = float(iz + 1) / float(segs_z)
+			var z0: float = lerpf(half_len, -half_len, t0)
+			var z1: float = lerpf(half_len, -half_len, t1)
+			var y0: float = rise_h * (t0 * t0 * 0.72 + t0 * 0.28)
+			var y1: float = rise_h * (t1 * t1 * 0.72 + t1 * 0.28)
+			var t_0 := Vector3(sx, y0 + 0.32, z0)
+			var t_1 := Vector3(sx, y1 + 0.32, z1)
+			var b_0 := Vector3(sx, y0 - thick, z0)
+			var b_1 := Vector3(sx, y1 - thick, z1)
+			st.set_uv(Vector2(su, t0)); st.add_vertex(t_0)
+			st.set_uv(Vector2(su, t1)); st.add_vertex(t_1)
+			st.set_uv(Vector2(su, t1)); st.add_vertex(b_1)
+			st.set_uv(Vector2(su, t0)); st.add_vertex(t_0)
+			st.set_uv(Vector2(su, t1)); st.add_vertex(b_1)
+			st.set_uv(Vector2(su, t0)); st.add_vertex(b_0)
+
+	st.generate_normals()
+	return st.commit()
+
+func _build_aero_bounce_dome_mesh() -> ArrayMesh:
+	# Smooth, high-segment Frutiger Aero iridescent glass bounce dome hemisphere
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rad: float = 4.65
+	var h: float = 2.65
+	var segs: int = 32
+	var rings: int = 14
+	for ir in range(rings):
+		var v0: float = float(ir) / float(rings)
+		var v1: float = float(ir + 1) / float(rings)
+		var phi0: float = v0 * (PI * 0.5)
+		var phi1: float = v1 * (PI * 0.5)
+		var r0: float = cos(phi0) * rad
+		var y0: float = sin(phi0) * h
+		var r1: float = cos(phi1) * rad
+		var y1: float = sin(phi1) * h
+		for iseg in range(segs):
+			var u0: float = float(iseg) / float(segs)
+			var u1: float = float(iseg + 1) / float(segs)
+			var a0: float = u0 * TAU
+			var a1: float = u1 * TAU
+			var p00 := Vector3(cos(a0) * r0, y0, sin(a0) * r0)
+			var p10 := Vector3(cos(a1) * r0, y0, sin(a1) * r0)
+			var p01 := Vector3(cos(a0) * r1, y1, sin(a0) * r1)
+			var p11 := Vector3(cos(a1) * r1, y1, sin(a1) * r1)
+			st.set_uv(Vector2(u0, v0)); st.add_vertex(p00)
+			st.set_uv(Vector2(u0, v1)); st.add_vertex(p01)
+			st.set_uv(Vector2(u1, v1)); st.add_vertex(p11)
+			st.set_uv(Vector2(u0, v0)); st.add_vertex(p00)
+			st.set_uv(Vector2(u1, v1)); st.add_vertex(p11)
+			st.set_uv(Vector2(u1, v0)); st.add_vertex(p10)
+	st.generate_normals()
+	return st.commit()
+
+func _spawn_v11_platforms_and_setpieces(parent: Node3D, d_start: float, d_end: float, b_rideables: Array[Dictionary], rng: RandomNumberGenerator) -> void:
+	# 1. Elevated Curved Aqua-Glass Ramps (1-2 per 240m band, super readable along racing line!)
+	var g_offsets: Array[float] = [44.0, 162.0]
+	for off in g_offsets:
+		var gd: float = d_start + off + rng.randf_range(-10.0, 10.0)
+		if gd < 52.0 or gd >= d_end - 18.0:
+			continue
+		var gx: float = center_x(gd) + rng.randf_range(-11.0, 11.0)
+		var gz: float = -gd
+		if is_near_water(gx, gz, 14.0):
+			continue
+		var gy: float = height_at(gx, gz)
+		var elev: float = rng.randf_range(0.4, 3.2)
+		var rmi := MeshInstance3D.new()
+		rmi.mesh = _glass_ramp_mesh
+		rmi.material_override = _glass_ramp_mat
+		rmi.position = Vector3(gx, gy + elev, gz)
+		rmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		rmi.visibility_range_end = 340.0
+		parent.add_child(rmi)
+		b_rideables.append({
+			"x": gx, "z": gz,
+			"base_y": gy + elev,
+			"rise_h": 4.2,
+			"top_y": gy + elev + 4.2,
+			"half_w": 4.8,
+			"half_len": 8.0,
+			"radius": 8.2,
+			"launch_vy": 23.0,
+			"launch_boost": 11.5,
+			"kind": "glass_ramp",
+			"is_ramp": true,
+		})
+
+	# 2. Bouncy Frutiger Aero Glass Domes / Water Pads (2 per 240m band — chain sky-bounces!)
+	var d_offsets: Array[float] = [96.0, 206.0]
+	for off in d_offsets:
+		var dd: float = d_start + off + rng.randf_range(-10.0, 10.0)
+		if dd < 60.0 or dd >= d_end - 16.0:
+			continue
+		var dx: float = center_x(dd) + rng.randf_range(-13.0, 13.0)
+		var dz: float = -dd
+		if is_near_water(dx, dz, 14.0):
+			continue
+		var dy: float = height_at(dx, dz)
+		var dome_root := Node3D.new()
+		dome_root.position = Vector3(dx, dy - 0.15, dz)
+		parent.add_child(dome_root)
+
+		var dmi := MeshInstance3D.new()
+		dmi.mesh = _bounce_dome_mesh
+		dmi.material_override = _bounce_dome_mat
+		dmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		dmi.visibility_range_end = 340.0
+		dome_root.add_child(dmi)
+
+		var rim_mi := MeshInstance3D.new()
+		rim_mi.mesh = _bounce_rim_mesh
+		rim_mi.material_override = _bounce_rim_mat
+		rim_mi.position = Vector3(0.0, 0.25, 0.0)
+		rim_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		rim_mi.visibility_range_end = 340.0
+		dome_root.add_child(rim_mi)
+
+		b_rideables.append({
+			"x": dx, "z": dz,
+			"top_y": dy + 2.50,
+			"radius": 5.1,
+			"launch_vy": 25.5,
+			"launch_boost": 10.8,
+			"kind": "aero_dome",
+			"is_dome": true,
+			"node": dome_root,
+		})
+
+	# 3. Giant Surreal 2000s / Frutiger Aero Set-Pieces half-buried in hills & golden desert dunes!
+	if _setpiece_meshes.is_empty():
+		return
+	var sp_slots: Array[float] = [70.0, 184.0]
+	var sp_keys: Array[String] = ["duck", "beachball", "surfboard", "crt", "boombox"]
+	var band_i: int = int(round(d_start / BAND_LEN))
+	for si in range(sp_slots.size()):
+		var sd: float = d_start + sp_slots[si] + rng.randf_range(-8.0, 8.0)
+		if sd < 58.0 or sd >= d_end - 18.0:
+			continue
+		var side_sign: float = -1.0 if ((band_i + si) % 2 == 0) else 1.0
+		var sx: float = center_x(sd) + side_sign * rng.randf_range(7.0, 15.5)
+		var sz: float = -sd
+		if is_near_water(sx, sz, 15.0):
+			continue
+		var sy: float = height_at(sx, sz)
+		var sp_key: String = sp_keys[(band_i * 2 + si) % sp_keys.size()]
+		if not _setpiece_meshes.has(sp_key):
+			continue
+		var smi := MeshInstance3D.new()
+		smi.mesh = _setpiece_meshes[sp_key] as Mesh
+		smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		smi.visibility_range_end = 360.0
+		parent.add_child(smi)
+
+		match sp_key:
+			"surfboard":
+				# Giant 19m glossy surfboard half-buried as an angled launch ramp!
+				smi.position = Vector3(sx, sy + 1.2, sz)
+				smi.rotation = Vector3(deg_to_rad(18.0), deg_to_rad(90.0), deg_to_rad(4.0))
+				smi.scale = Vector3.ONE * 0.056
+				b_rideables.append({
+					"x": sx, "z": sz,
+					"base_y": sy + 0.5,
+					"rise_h": 4.8,
+					"top_y": sy + 5.3,
+					"half_w": 3.4,
+					"half_len": 8.6,
+					"radius": 8.8,
+					"launch_vy": 23.5,
+					"launch_boost": 12.0,
+					"kind": "setpiece_surfboard",
+					"is_ramp": true,
+				})
+			"beachball":
+				# Giant 10.5m glossy bouncy beach ball half-embedded in grass/sand!
+				smi.position = Vector3(sx, sy + 1.4, sz)
+				smi.rotation = Vector3(deg_to_rad(16.0), rng.randf_range(0.0, TAU), deg_to_rad(-12.0))
+				smi.scale = Vector3.ONE * 6.8
+				b_rideables.append({
+					"x": sx, "z": sz,
+					"top_y": sy + 6.3,
+					"radius": 5.3,
+					"launch_vy": 24.5,
+					"launch_boost": 10.5,
+					"kind": "setpiece_beachball",
+					"is_bouncy": true,
+					"node": smi,
+				})
+			"duck":
+				# Giant 10.8m glossy yellow rubber ducky half-embedded in the hill/dune!
+				smi.position = Vector3(sx, sy - 2.6, sz)
+				smi.rotation = Vector3(deg_to_rad(-12.0), rng.randf_range(-0.6, 0.6) + PI * 0.35, deg_to_rad(14.0))
+				smi.scale = Vector3.ONE * 2.55
+				b_rideables.append({
+					"x": sx, "z": sz,
+					"top_y": sy + 6.2,
+					"radius": 5.0,
+					"launch_vy": 22.0,
+					"launch_boost": 9.8,
+					"kind": "setpiece_duck",
+					"is_bouncy": false,
+					"node": smi,
+				})
+			"crt":
+				# Giant 8.5m early-2000s CRT Monitor half-buried tilted in grass/sand!
+				smi.position = Vector3(sx, sy + 1.6, sz)
+				smi.rotation = Vector3(deg_to_rad(-22.0), rng.randf_range(-0.45, 0.45), deg_to_rad(14.0))
+				smi.scale = Vector3.ONE * 13.8
+				b_rideables.append({
+					"x": sx, "z": sz,
+					"top_y": sy + 6.0,
+					"radius": 4.4,
+					"launch_vy": 19.5,
+					"launch_boost": 9.0,
+					"kind": "setpiece_crt",
+					"is_bouncy": false,
+					"node": smi,
+				})
+			"boombox":
+				# Giant 11m retro boombox half-buried in the slope!
+				smi.position = Vector3(sx, sy - 1.6, sz)
+				smi.rotation = Vector3(deg_to_rad(-16.0), rng.randf_range(-0.4, 0.4), deg_to_rad(-10.0))
+				smi.scale = Vector3.ONE * 5.6
+				b_rideables.append({
+					"x": sx, "z": sz,
+					"top_y": sy + 5.8,
+					"radius": 4.8,
+					"launch_vy": 20.5,
+					"launch_boost": 9.5,
+					"kind": "setpiece_boombox",
+					"is_bouncy": false,
+					"node": smi,
+				})

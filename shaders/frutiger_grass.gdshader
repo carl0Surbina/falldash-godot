@@ -24,6 +24,8 @@ uniform vec3 next_wet_sand : source_color = vec3(0.56, 0.49, 0.35);
 
 uniform float trans_d_start = 1670.0;
 uniform float trans_d_end = 1930.0;
+uniform float desert_a : hint_range(0.0, 1.0) = 0.0;
+uniform float desert_b : hint_range(0.0, 1.0) = 0.0;
 
 uniform vec3 cliff_light : source_color = vec3(0.62, 0.55, 0.46);
 uniform vec3 cliff_dark : source_color = vec3(0.34, 0.29, 0.23);
@@ -173,6 +175,82 @@ vec4 beach_shells(vec2 xz, float wet_f, inout float shadow_out) {
 	return best;
 }
 
+
+// ---- v0.11.0 Journey-Inspired Desert Sand (rich golden-amber silk dunes, wind ripples & silica micro-glitter) ----
+vec3 hash32(vec2 p) {
+	vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+	p3 += dot(p3, p3.yxz + 33.33);
+	return fract((p3.xxy + p3.yzz) * p3.zyx);
+}
+
+void compute_journey_sand(vec3 wpos, vec3 wnorm, vec3 view_world, float cam_dist, out vec3 out_albedo, out vec3 out_emission, out vec3 out_nrm_map) {
+	vec3 wn = normalize(wnorm);
+	vec3 sun_dir = normalize(vec3(-0.48, 0.56, 0.68));
+	float ndl = dot(wn, sun_dir);
+	// Sculpted high-contrast Journey silk shading: glowing amber crests vs warm plum-sienna shadow troughs
+	float wrap_lit = clamp(ndl * 0.68 + 0.36, 0.0, 1.0);
+	float crest_hl = smoothstep(0.54, 0.96, wrap_lit);
+
+	// Rich saturated Journey palette (calibrated for ACES tonemapping — NEVER blown-out pale yellow!)
+	vec3 col_crest = vec3(0.76, 0.42, 0.11);
+	vec3 col_mid = vec3(0.54, 0.25, 0.08);
+	vec3 col_trough = vec3(0.24, 0.11, 0.15);
+
+	float macro = sin(wpos.x * 0.020 + wpos.z * 0.015) * 0.5 + 0.5;
+	vec3 sand = mix(col_trough, col_mid, smoothstep(0.10, 0.62, wrap_lit));
+	sand = mix(sand, col_crest, crest_hl * (0.76 + 0.24 * macro));
+
+	// Distinct, silky dual-scale directional wind-swept sand ripples curving organically over every dune
+	float warp = vnoise(wpos.xz * 0.12) * 3.0 + vnoise(wpos.xz * 0.045) * 3.8;
+	float r_phase1 = wpos.x * 1.45 + wpos.z * 0.95 + warp;
+	float rip1 = sin(r_phase1);
+	float rip1_d = cos(r_phase1);
+	float r_phase2 = wpos.x * 3.9 + wpos.z * 2.2 + warp * 1.35;
+	float rip2 = sin(r_phase2);
+	float rip2_d = cos(r_phase2);
+
+	float rip_fade = smoothstep(155.0, 18.0, cam_dist);
+	// Crisp warm sunlit ripple ridges & soft terracotta ripple troughs
+	float ripple_shade = (rip1 * 0.095 + rip2 * 0.035) * rip_fade;
+	sand *= (1.0 + ripple_shade);
+
+	float nx = (rip1_d * 0.42 + rip2_d * 0.16) * rip_fade;
+	float ny = (rip1_d * 0.24 + rip2_d * 0.09) * rip_fade;
+	out_nrm_map = normalize(vec3(nx, ny, 1.0)) * 0.5 + 0.5;
+
+	// Warm golden grazing rim sheen along sunlit dune silhouettes
+	float ndv = clamp(dot(wn, view_world), 0.0, 1.0);
+	float rim = pow(1.0 - ndv, 2.6) * smoothstep(0.35, 0.88, wrap_lit);
+	sand = mix(sand, vec3(0.95, 0.66, 0.28), rim * 0.42);
+
+	// Iconic Journey view-dependent micro-glitter sand sparkles (delicate sunlit silica grains)
+	vec3 h_vec = normalize(sun_dir + view_world);
+	float glint_fade = smoothstep(130.0, 10.0, cam_dist) * smoothstep(0.30, 0.80, wrap_lit);
+	float sparkle = 0.0;
+	if (glint_fade > 0.01) {
+		vec2 p1 = wpos.xz * 5.6;
+		vec2 cell1 = floor(p1);
+		vec3 r1 = hash32(cell1);
+		vec2 lf1 = fract(p1) - (0.22 + 0.56 * r1.xy);
+		float dot1 = smoothstep(0.16, 0.02, length(lf1));
+		vec3 fn1 = normalize(wn + (r1 - 0.5) * 0.95);
+		float s1 = pow(max(dot(fn1, h_vec), 0.0), 58.0) * dot1 * step(0.32, r1.z);
+
+		vec2 p2 = wpos.xz * 3.2 + vec2(17.3, -9.1);
+		vec2 cell2 = floor(p2);
+		vec3 r2 = hash32(cell2);
+		vec2 lf2 = fract(p2) - (0.22 + 0.56 * r2.xy);
+		float dot2 = smoothstep(0.14, 0.02, length(lf2));
+		vec3 fn2 = normalize(wn + (r2 - 0.5) * 0.85);
+		float s2 = pow(max(dot(fn2, h_vec), 0.0), 48.0) * dot2 * step(0.42, r2.x);
+
+		sparkle = clamp((s1 * 1.65 + s2 * 1.15) * glint_fade, 0.0, 1.35);
+	}
+
+	out_albedo = sand;
+	out_emission = vec3(1.0, 0.88, 0.52) * sparkle * 1.10;
+}
+
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	world_norm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
@@ -218,10 +296,34 @@ void fragment() {
 	vec3 col = mix(grass_col, sand_col, clamp(sand_zone, 0.0, 1.0));
 	col = mix(col, rock_col, clamp(slope_rock * 0.85, 0.0, 1.0));
 
-	ALBEDO = col;
+	float desert_f = mix(desert_a, desert_b, bt);
 	vec3 g_nrm = texture(grass_normal, world_pos.xz * 0.085).rgb;
-	NORMAL_MAP = mix(g_nrm, r_nrm, clamp(slope_rock, 0.0, 1.0));
-	NORMAL_MAP_DEPTH = mix(0.18, 0.62, clamp(slope_rock, 0.0, 1.0));
-	ROUGHNESS = mix(0.84, 0.36, clamp(wet_f * sand_zone, 0.0, 1.0));
-	SPECULAR = mix(0.12, 0.50, clamp(wet_f * sand_zone, 0.0, 1.0));
+	vec3 final_nrm = mix(g_nrm, r_nrm, clamp(slope_rock, 0.0, 1.0));
+	float final_nrm_depth = mix(0.18, 0.62, clamp(slope_rock, 0.0, 1.0));
+	float final_rough = mix(0.84, 0.36, clamp(wet_f * sand_zone, 0.0, 1.0));
+	float final_spec = mix(0.12, 0.50, clamp(wet_f * sand_zone, 0.0, 1.0));
+	vec3 final_em = vec3(0.0);
+
+	if (desert_f > 0.001) {
+		vec3 to_cam = CAMERA_POSITION_WORLD - world_pos;
+		float cam_dist = length(to_cam);
+		vec3 view_world = to_cam / max(cam_dist, 0.001);
+		vec3 d_alb;
+		vec3 d_em;
+		vec3 d_nrm;
+		compute_journey_sand(world_pos, world_norm, view_world, cam_dist, d_alb, d_em, d_nrm);
+		col = mix(col, d_alb, desert_f);
+		final_em = d_em * desert_f;
+		final_nrm = mix(final_nrm, d_nrm, desert_f);
+		final_nrm_depth = mix(final_nrm_depth, 0.42, desert_f);
+		final_rough = mix(final_rough, 0.44, desert_f);
+		final_spec = mix(final_spec, 0.62, desert_f);
+	}
+
+	ALBEDO = col;
+	EMISSION = final_em;
+	NORMAL_MAP = final_nrm;
+	NORMAL_MAP_DEPTH = final_nrm_depth;
+	ROUGHNESS = final_rough;
+	SPECULAR = final_spec;
 }

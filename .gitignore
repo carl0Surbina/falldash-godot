@@ -10,3 +10,4 @@ previews/
 verify_v*.png
 verify_*.png
 tools/
+verify_v*/

@@ -1,19 +1,19 @@
 extends Node3D
 
-const GRAVITY: float = 24.5
-const JUMP_V: float = 11.0
-const SLAM_GRAVITY_MULT: float = 8.6
-const SLAM_DOWN_V: float = -78.0
-const SLAM_INITIAL_KICK: float = -28.0
-const DASH_BOOST: float = 10.0
+const GRAVITY: float = 24.0
+const JUMP_V: float = 12.2
+const SLAM_GRAVITY_MULT: float = 9.8
+const SLAM_DOWN_V: float = -88.0
+const SLAM_INITIAL_KICK: float = -34.0
+const DASH_BOOST: float = 11.5
 const DASH_COOLDOWN: float = 2.5
-const STEER_MAX_LAT: float = 17.5
-const GROUND_FRICTION: float = 0.044
-const AIR_DRAG: float = 0.012
-const MIN_SPEED: float = 14.0
-const PERFECT_BOOST: float = 11.5
-const PERFECT_ANGLE_DEG: float = 30.0
-const MAX_CREST_LAUNCH_VY: float = 17.5
+const STEER_MAX_LAT: float = 18.5
+const GROUND_FRICTION: float = 0.036
+const AIR_DRAG: float = 0.005
+const MIN_SPEED: float = 16.0
+const PERFECT_BOOST: float = 14.5
+const PERFECT_ANGLE_DEG: float = 46.0
+const MAX_CREST_LAUNCH_VY: float = 24.5
 const BASE__max_hp: int = 1
 const SETTINGS_PATH: String = "user://falldash_settings.cfg"
 const SKIM_MIN_SPEED_KMH: float = 120.0
@@ -120,6 +120,29 @@ const BIOMES: Array[Dictionary] = [
 		"fog": Color(0.78, 0.94, 1.0),
 		"sun": Color(0.95, 0.98, 1.0),
 	},
+	{
+		"name": "GOLDEN DESERT",
+		"is_desert": true,
+		"grass_crest": Color(0.99, 0.78, 0.40),
+		"grass_mid": Color(0.90, 0.56, 0.25),
+		"grass_deep": Color(0.56, 0.30, 0.28),
+		"blade_root": Color(0.90, 0.56, 0.25),
+		"blade_mid": Color(0.95, 0.68, 0.32),
+		"blade_tip": Color(1.0, 0.88, 0.54),
+		"wind_band": Color(1.0, 0.92, 0.66),
+		"frozen_rivers": false,
+		"sand_dry": Color(0.96, 0.74, 0.38),
+		"sand_wet": Color(0.74, 0.46, 0.24),
+		"water_shallow": Color(0.20, 0.86, 0.80),
+		"water_mid": Color(0.08, 0.62, 0.78),
+		"water_deep": Color(0.04, 0.32, 0.54),
+		"sky_zenith": Color(0.14, 0.52, 0.76),
+		"sky_mid": Color(0.90, 0.66, 0.48),
+		"sky_horizon": Color(1.0, 0.86, 0.60),
+		"sky_ground": Color(0.84, 0.54, 0.32),
+		"fog": Color(0.98, 0.80, 0.56),
+		"sun": Color(1.0, 0.92, 0.74),
+	},
 ]
 
 var _state: String = "title"
@@ -134,6 +157,10 @@ var _prism_shields: int = 0
 var _tutorial_seen: bool = false
 var _pre_tutorial_state: String = ""
 var _fov_kick: float = 0.0
+var _cam_shake: float = 0.0
+var _boost_flash_t: float = 0.0
+var _speed_lines_cur: float = 0.0
+var _start_biome_idx: int = 0
 var _crash_timer: float = 0.0
 var _grass_squash: float = 0.0
 var _grass_trail: Array[Vector4] = []
@@ -262,7 +289,7 @@ func _setup_nodes() -> void:
 	add_child(audio)
 
 	cam = Camera3D.new()
-	cam.fov = 66.0
+	cam.fov = 76.0
 	cam.near = 0.35
 	cam.far = 1200.0
 	cam.current = true
@@ -291,6 +318,7 @@ func _setup_nodes() -> void:
 	)
 	hud.fish_selected.connect(_on_fish_selected)
 	hud.switch_fish_pressed.connect(_on_switch_fish_pressed)
+	hud.level_selected.connect(_on_level_selected)
 	_load_fish_pref()
 	droplet.set_fish_type(_selected_fish)
 	hud.set_selected_fish(_selected_fish)
@@ -305,8 +333,8 @@ func _update_biome_atmosphere(player_d: float) -> String:
 	var zone_idx: int = int(floor(d_clamped / zlen))
 	var local_d: float = d_clamped - float(zone_idx) * zlen
 
-	var idx_a: int = zone_idx % BIOMES.size()
-	var idx_b: int = (zone_idx + 1) % BIOMES.size()
+	var idx_a: int = (_start_biome_idx + zone_idx) % BIOMES.size()
+	var idx_b: int = (_start_biome_idx + zone_idx + 1) % BIOMES.size()
 
 	# Smooth 260m cross-fade centered on each 1,800m milestone gate (trans_d_start..trans_d_end)!
 	var boundary_d: float = float(zone_idx + 1) * zlen
@@ -319,7 +347,7 @@ func _update_biome_atmosphere(player_d: float) -> String:
 
 	if local_d < BIOME_TRANS_HALF and zone_idx > 0:
 		# Still finishing the second half of the transition from previous biome -> current biome!
-		var prev_idx: int = (zone_idx - 1) % BIOMES.size()
+		var prev_idx: int = (_start_biome_idx + zone_idx - 1) % BIOMES.size()
 		b_a = BIOMES[prev_idx]
 		b_b = BIOMES[idx_a]
 		trans_start = float(zone_idx) * zlen - BIOME_TRANS_HALF
@@ -472,6 +500,14 @@ func _on_fish_selected(fish_id: String) -> void:
 	droplet.set_fish_type(fish_id)
 	_save_settings()
 
+func _on_level_selected(biome_idx: int) -> void:
+	_start_biome_idx = clampi(biome_idx, 0, BIOMES.size() - 1)
+	course.start_biome_idx = _start_biome_idx
+	if _state == "title":
+		course.build_stage(1)
+		_attract_d = 25.0
+		_update_biome_atmosphere(_attract_d)
+
 func _on_switch_fish_pressed() -> void:
 	droplet.reset_from_crash()
 	audio.set_bgm_ducked(false)
@@ -501,6 +537,7 @@ func _begin_stage(stage_num: int) -> void:
 	_stage_num = stage_num
 	_next_gate_d = TerrainCourse.ZONE_LEN
 	_last_biome_idx = 0
+	course.start_biome_idx = _start_biome_idx
 	course.build_endless_run(stage_num)
 	var bname: String = _update_biome_atmosphere(0.0)
 	hud.show_biome_banner(bname)
@@ -631,25 +668,28 @@ func _trigger_fatal_crash() -> void:
 	_crash_timer = 0.0
 	_fast_skimming = false
 	_in_water = false
-	audio.play_tree_bloop()
-	audio.play_land(false, 1.0)
+	_cam_shake = 0.55
+	audio.play_crash_bubble_pop()
 	audio.update_continuous_loops(0.1, 0.0, false, false, false)
-	droplet.trigger_crash_splatter()
+	droplet.trigger_bubble_pop_crash(_vel)
+	hud.update_speed_lines(0.0, 0.0, 0.0)
 	hud.set_hud_visible(false)
 
 func _update_crashing(dt: float) -> void:
 	_crash_timer += dt
-	var gy: float = course.surface_height_at(_pos.x, _pos.z)
-	_pos.y = lerpf(_pos.y, gy, minf(1.0, dt * 14.0))
-	droplet.global_position = _pos
+	_cam_shake = maxf(0.0, _cam_shake - dt * 3.2)
+	var fpos: Vector3 = droplet.get_ejected_fish_pos()
+	var gy: float = course.surface_height_at(fpos.x, fpos.z)
 	droplet.update_flop(dt, gy)
+	fpos = droplet.get_ejected_fish_pos()
 
-	# Keep camera gently framing the flopping fish & water splatter puddle!
-	var ang: float = _crash_timer * 0.45
-	var target_cam := Vector3(_pos.x + sin(ang) * 3.8, gy + 4.4, _pos.z + 8.6)
-	_cam_pos = _cam_pos.lerp(target_cam, minf(1.0, dt * 5.0))
+	# Smoothly frame the expanding iridescent bubble-POP ring & ejected tumbling fish!
+	var ang: float = _crash_timer * 0.55
+	var shake_y: float = sin(_crash_timer * 58.0) * _cam_shake * 0.55
+	var target_cam := Vector3(fpos.x + sin(ang) * 3.2, maxf(gy + 3.6, fpos.y + 2.4) + shake_y, fpos.z + 8.2)
+	_cam_pos = _cam_pos.lerp(target_cam, minf(1.0, dt * 6.5))
 	cam.global_position = _cam_pos
-	_safe_look(Vector3(_pos.x, gy + 0.55, _pos.z))
+	_safe_look(Vector3(fpos.x, maxf(gy + 0.65, fpos.y), fpos.z))
 
 	if _crash_timer >= 1.65:
 		_state = "gameover"
@@ -840,7 +880,7 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 			audio.play_bounce()
 			return
 
-		var cur_zone_i: int = int(floor(maxf(0.0, -_pos.z) / TerrainCourse.ZONE_LEN)) % BIOMES.size()
+		var cur_zone_i: int = (_start_biome_idx + int(floor(maxf(0.0, -_pos.z) / TerrainCourse.ZONE_LEN))) % BIOMES.size()
 		var is_frozen_biome: bool = bool(BIOMES[cur_zone_i].get("frozen_rivers", false))
 		_in_water = course.is_in_water(_pos.x, _pos.y, _pos.z)
 		_on_frozen_ice = _in_water and is_frozen_biome
@@ -918,25 +958,16 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 
 		var d_now: float = -_pos.z
 		var k_s: float = (course.surface_slope_at(_pos.x, -(d_now + 1.5)) - course.surface_slope_at(_pos.x, -(d_now - 1.5))) / 3.0
-		if not _in_water and _speed > 16.0 and -k_s * _speed * _speed > GRAVITY * 0.78:
+		if not _in_water and _speed > 15.0 and -k_s * _speed * _speed > GRAVITY * 0.60:
 			_grounded = false
-			var ramp_lift: float = minf(slope * 3.2, 3.6) if slope > 0.12 else 0.0
-			_vel.y = clampf(slope * _speed + ramp_lift, -4.0, MAX_CREST_LAUNCH_VY)
+			var ramp_lift: float = minf(slope * 4.8, 5.6) if slope > 0.08 else 0.0
+			_vel.y = clampf(slope * _speed * 1.12 + ramp_lift, -3.0, MAX_CREST_LAUNCH_VY)
 			return
 
 		var g_surf_y: float = course.surface_height_at(_pos.x, _pos.z)
 		var r_hit: Dictionary = course.get_rideable_surface(_pos.x, g_surf_y + 0.5, _pos.z)
-		if not r_hit.is_empty() and bool(r_hit.get("is_ramp", false)):
-			var r_mult: float = float(_stats.get("ramp_boost", 1.0))
-			_grounded = false
-			_pos.y = float(r_hit["top_y"]) + 0.30
-			_vel.y = minf(22.0, float(r_hit["launch_vy"]) * r_mult)
-			_speed = minf(float(_stats["top_speed"]) * 1.24, _speed + float(r_hit["launch_boost"]) * r_mult)
-			_air_time = 0.06
-			_fov_kick = minf(10.0, _fov_kick + 5.0)
-			droplet.trigger_boost_flash()
-			audio.play_bounce()
-			hud.show_toast("ROOT LAUNCH!" if str(r_hit.get("kind", "")) == "root_ramp" else "RAMP LAUNCH!")
+		if not r_hit.is_empty() and (bool(r_hit.get("is_ramp", false)) or bool(r_hit.get("is_dome", false)) or bool(r_hit.get("is_bouncy", false))):
+			_apply_rideable_launch(r_hit)
 			return
 		_pos.y = g_surf_y
 		_vel.y = clampf(slope * _speed, -12.0, MAX_CREST_LAUNCH_VY)
@@ -958,16 +989,19 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 
 		if slam_held:
 			if not _prev_slam:
-				_vel.y = minf(_vel.y - 24.0, SLAM_INITIAL_KICK)
+				_vel.y = minf(_vel.y - 26.0, SLAM_INITIAL_KICK)
 				audio.play_dive()
 			_slamming = true
 			_was_slamming_air = true
 			_prev_slam = true
 			_vel.y = maxf(SLAM_DOWN_V, _vel.y - GRAVITY * SLAM_GRAVITY_MULT * dt)
+			_speed = minf(float(_stats["top_speed"]) * 1.28, _speed + 4.5 * dt)
 		else:
 			_slamming = false
 			_prev_slam = false
-			_vel.y -= GRAVITY * dt
+			# Haste-style airy apex hangtime: gentler gravity near apex for panoramic slope reading!
+			var grav_mult: float = 0.66 if absf(_vel.y) < 7.5 else (0.80 if _vel.y > 0.0 else 0.94)
+			_vel.y -= GRAVITY * grav_mult * dt
 
 		_speed = maxf(MIN_SPEED * 0.85, _speed - _speed * AIR_DRAG * dt)
 		_vel.z = -_speed
@@ -976,19 +1010,10 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 		_pos.y += _vel.y * dt
 		_clamp_lateral()
 
-		if _vel.y <= 3.5:
+		if _vel.y <= 6.0:
 			var hit: Dictionary = course.get_rideable_surface(_pos.x, _pos.y, _pos.z)
 			if not hit.is_empty():
-				_pos.y = float(hit["top_y"]) + 0.18
-				_vel.y = minf(12.0, float(hit["launch_vy"]))
-				_speed = minf(float(_stats["top_speed"]) * 1.15, _speed + float(hit["launch_boost"]))
-				_air_time = 0.05
-				_slamming = false
-				_was_slamming_air = false
-				_prev_slam = false
-				droplet.trigger_squash(0.85)
-				audio.play_bounce()
-				hud.show_toast("BOUNCE BOOST")
+				_apply_rideable_launch(hit)
 				return
 
 		var ground_y: float = course.surface_height_at(_pos.x, _pos.z)
@@ -998,7 +1023,7 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 			var slope: float = course.surface_slope_at(_pos.x, _pos.z)
 			var impact: float = absf(_vel.y)
 			_grass_squash = clampf(impact / 22.0, 0.35, 1.0)
-			var lz: int = int(floor(maxf(0.0, -_pos.z) / TerrainCourse.ZONE_LEN)) % BIOMES.size()
+			var lz: int = (_start_biome_idx + int(floor(maxf(0.0, -_pos.z) / TerrainCourse.ZONE_LEN))) % BIOMES.size()
 			if course.is_in_water(_pos.x, _pos.y, _pos.z) and not bool(BIOMES[lz].get("frozen_rivers", false)):
 				_water_ripple_pos = _pos
 				_water_ripple_amp = 1.0
@@ -1009,31 +1034,33 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 			var g_dir := Vector2(1.0, slope).normalized()
 			var angle_deg: float = rad_to_deg(acos(clampf(v_dir.dot(g_dir), -1.0, 1.0)))
 
-			if _air_time >= 0.22 and slope < -0.04 and (angle_deg < PERFECT_ANGLE_DEG or _was_slamming_air):
-				var raw_boost: float = (PERFECT_BOOST + impact * 0.48) * float(_stats["landing_boost"])
-				# Smooth asymptotic soft speed cap so chaining slope drops feels thrilling yet controllable!
-				var soft_cap: float = float(_stats["top_speed"]) * 0.96
-				var eff_boost: float = raw_boost / (1.0 + maxf(0.0, _speed - soft_cap) * 0.068)
+			if _air_time >= 0.20 and slope < -0.025 and (angle_deg < PERFECT_ANGLE_DEG or _was_slamming_air):
+				var raw_boost: float = (PERFECT_BOOST + impact * 0.56) * float(_stats["landing_boost"])
+				var soft_cap: float = float(_stats["top_speed"]) * 1.04
+				var eff_boost: float = raw_boost / (1.0 + maxf(0.0, _speed - soft_cap) * 0.055)
 				_speed += eff_boost
-				_fov_kick = minf(11.0, _fov_kick + 6.0)
+				_fov_kick = minf(14.0, _fov_kick + 8.5)
+				_boost_flash_t = 1.0
+				_cam_shake = clampf(0.24 + impact * 0.010, 0.22, 0.58)
 				droplet.trigger_boost_flash()
-				droplet.trigger_squash(clampf(0.85 + impact * 0.025, 0.85, 1.40))
-				audio.play_land(true, clampf(impact / 28.0, 0.35, 1.0))
+				droplet.trigger_squash(clampf(0.90 + impact * 0.025, 0.90, 1.42))
+				audio.play_land(true, clampf(impact / 26.0, 0.45, 1.0))
 				if bool(_stats.get("double_drop_nova", false)):
 					_dash_cd = 0.0
 					_air_dashes_left = int(_stats["air_dashes"])
-					hud.show_toast("NOVA SLOPE BOOST!")
+					hud.show_toast("NOVA HYDRO BOOST!")
 				else:
 					if float(_stats.get("drop_cd_refund", 0.0)) > 0.01:
 						_dash_cd = maxf(0.0, _dash_cd * (1.0 - float(_stats["drop_cd_refund"])))
-					hud.show_toast("SLOPE BOOST!")
-			elif _air_time >= 0.18:
-				droplet.trigger_squash(clampf(0.45 + impact * 0.028, 0.45, 1.25))
-				if slope < -0.02:
-					_speed += impact * 0.28
-				elif slope > 0.06:
-					_speed = maxf(MIN_SPEED, _speed * 0.88)
-				droplet.trigger_squash(clampf(impact / 26.0, 0.45, 1.0))
+					hud.show_toast("PERFECT SKIM!")
+			elif _air_time >= 0.16:
+				# Bubble-Glide Advantage: clean shallow grazes preserve momentum smoothly!
+				_cam_shake = clampf(0.10 + impact * 0.006, 0.08, 0.34)
+				droplet.trigger_squash(clampf(0.45 + impact * 0.026, 0.45, 1.25))
+				if slope < 0.01:
+					_speed += impact * 0.32
+				elif slope > 0.10 and angle_deg > 36.0:
+					_speed = maxf(MIN_SPEED, _speed * 0.92)
 				audio.play_land(false, clampf(impact / 28.0, 0.25, 1.0))
 
 			_slamming = false
@@ -1051,45 +1078,111 @@ func _clamp_lateral() -> void:
 		_pos.x = cx + max_offset
 		_lat_vel = minf(0.0, _lat_vel)
 
+func _apply_rideable_launch(hit: Dictionary) -> void:
+	var kind: String = str(hit.get("kind", "rock"))
+	var r_mult: float = float(_stats.get("ramp_boost", 1.0))
+	_grounded = false
+	_pos.y = float(hit["top_y"]) + 0.32
+	_vel.y = clampf(float(hit.get("launch_vy", 18.0)) * r_mult, 12.0, 29.0)
+	_speed = minf(float(_stats["top_speed"]) * 1.30, _speed + float(hit.get("launch_boost", 8.0)) * r_mult)
+	_air_time = 0.06
+	_slamming = false
+	_was_slamming_air = false
+	_prev_slam = false
+	_fov_kick = minf(14.0, _fov_kick + 7.5)
+	_boost_flash_t = 0.90
+	_cam_shake = 0.36
+	droplet.trigger_boost_flash()
+	droplet.trigger_squash(0.95)
+
+	if kind == "aero_dome" or kind == "setpiece_beachball" or kind == "setpiece_duck":
+		course.trigger_dome_bounce_fx(hit)
+		audio.play_aero_bounce()
+	elif kind == "glass_ramp" or kind == "setpiece_surfboard":
+		audio.play_glass_ramp()
+	else:
+		audio.play_bounce()
+
+	match kind:
+		"glass_ramp":
+			hud.show_toast("GLASS RAMP!")
+		"aero_dome":
+			hud.show_toast("AERO BOUNCE!")
+		"setpiece_surfboard":
+			hud.show_toast("SURF LAUNCH!")
+		"setpiece_beachball":
+			hud.show_toast("BEACH BOUNCE!")
+		"setpiece_duck":
+			hud.show_toast("DUCKY BOUNCE!")
+		"setpiece_crt":
+			hud.show_toast("RETRO SKIM!")
+		"setpiece_boombox":
+			hud.show_toast("BOOM BOUNCE!")
+		"root_ramp":
+			hud.show_toast("ROOT LAUNCH!")
+		_:
+			hud.show_toast("RAMP LAUNCH!")
+
 func _update_camera(dt: float, steer: float) -> void:
 	var slope: float = course.surface_slope_at(_pos.x, _pos.z)
 	var gy: float = course.surface_height_at(_pos.x, _pos.z)
 	var air_h: float = maxf(0.0, _pos.y - gy)
+	var air_01: float = clampf(air_h / 24.0, 0.0, 1.0)
+	var dive_01: float = 1.0 if (_slamming and not _grounded) else 0.0
 
-	# Smoothly lerp ONLY scalar follow distance (11.0..14.5m); lock world Z directly to _pos.z + _cam_dist
-	# so Gary can NEVER outrun or leave the camera behind at 150-250+ km/h!
-	var speed_pullback: float = clampf((_speed - 18.0) * 0.065, 0.0, 2.4)
-	var target_dist: float = clampf(11.4 + speed_pullback + minf(air_h * 0.14, 1.4), 11.0, 14.5)
-	_cam_dist = lerpf(_cam_dist, target_dist, minf(1.0, dt * 6.5))
+	# v0.11.0 Haste-style wide-angle panoramic camera:
+	# Pulls back & higher during big air so upcoming rolling waves, glass ramps, domes & set-pieces read clearly!
+	var speed_pullback: float = clampf((_speed - 18.0) * 0.085, 0.0, 3.6)
+	var air_pullback: float = air_01 * 5.6
+	var target_dist: float = clampf(11.4 + speed_pullback + air_pullback - dive_01 * 1.4, 10.6, 20.0)
+	_cam_dist = lerpf(_cam_dist, target_dist, minf(1.0, dt * (8.5 if _grounded else 4.8)))
 
 	var cam_z: float = _pos.z + _cam_dist
-	var target_x: float = _pos.x + steer * 1.45
-	var uphill_drop: float = clampf(slope * 3.0, 0.0, 1.4)
-	var target_y: float = _pos.y + 5.8 + minf(air_h * 0.25, 3.2) - uphill_drop
+	var target_x: float = _pos.x + steer * 1.55
+	var uphill_drop: float = clampf(slope * 2.8, 0.0, 1.4)
+	var air_lift: float = air_01 * 6.8
+	var target_y: float = _pos.y + 5.6 + air_lift + dive_01 * 1.6 - uphill_drop
 
 	if not _cam_pos.is_finite():
 		_cam_pos = Vector3(target_x, target_y, cam_z)
 
 	_cam_pos.x = lerpf(_cam_pos.x, target_x, minf(1.0, dt * 10.5))
-	_cam_pos.y = lerpf(_cam_pos.y, target_y, minf(1.0, dt * 8.5))
+	_cam_pos.y = lerpf(_cam_pos.y, target_y, minf(1.0, dt * (9.0 if _grounded else 5.8)))
 	_cam_pos.z = cam_z
 
-	# Hard safety clamps relative to Gary & terrain height so Gary stays framed cleanly every frame!
-	_cam_pos.x = clampf(_cam_pos.x, _pos.x - 5.0, _pos.x + 5.0)
+	# Hard safety clamps relative to Gary & terrain height
+	_cam_pos.x = clampf(_cam_pos.x, _pos.x - 5.5, _pos.x + 5.5)
 	var cam_gy: float = course.surface_height_at(_cam_pos.x, _cam_pos.z)
-	_cam_pos.y = maxf(_cam_pos.y, cam_gy + 2.6)
+	_cam_pos.y = maxf(_cam_pos.y, cam_gy + 2.8)
 
-	var look_z: float = _pos.z - 22.0
-	var target_look := Vector3(_pos.x + steer * 2.2, _pos.y + 1.6 - uphill_drop * 0.3, look_z)
+	# Subtle damped landing / bounce shake
+	_cam_shake = maxf(0.0, _cam_shake - dt * 3.8)
+	var shake_t: float = float(Time.get_ticks_msec()) * 0.055
+	var shake_vec := Vector3(cos(shake_t * 1.3) * 0.28, sin(shake_t * 1.9) * 0.55, 0.0) * _cam_shake
+
+	# Dynamic downward look-ahead pitch during high launches & steep dives
+	var look_ahead: float = lerpf(24.0, 44.0, air_01) - dive_01 * 6.0
+	var look_z: float = _pos.z - look_ahead
+	var look_drop: float = air_01 * 6.2 + dive_01 * 5.8
+	var target_look := Vector3(_pos.x + steer * 2.4, _pos.y + 1.4 - uphill_drop * 0.3 - look_drop, look_z)
 	if not _cam_look.is_finite():
 		_cam_look = target_look
 	_cam_look.x = lerpf(_cam_look.x, target_look.x, minf(1.0, dt * 12.0))
-	_cam_look.y = lerpf(_cam_look.y, target_look.y, minf(1.0, dt * 10.0))
+	_cam_look.y = lerpf(_cam_look.y, target_look.y, minf(1.0, dt * 9.5))
 	_cam_look.z = look_z
 
-	cam.global_position = _cam_pos
+	cam.global_position = _cam_pos + shake_vec
 	_safe_look(_cam_look)
 
-	var target_fov: float = clampf(64.0 + (_speed - 18.0) * 0.32, 64.0, 78.0)
-	_fov_kick = maxf(0.0, _fov_kick - dt * 11.0)
-	cam.fov = lerpf(cam.fov, target_fov + _fov_kick, minf(1.0, dt * 5.0))
+	# Dynamic wide-angle / fisheye-feel FOV (76 deg base -> up to 98+ deg at high speed/boost/dive!)
+	var speed_fov: float = clampf((_speed - 18.0) * 0.52, 0.0, 22.0)
+	var target_fov: float = clampf(76.0 + speed_fov + dive_01 * 6.5 + air_01 * 4.0, 76.0, 102.0)
+	_fov_kick = maxf(0.0, _fov_kick - dt * 13.5)
+	cam.fov = lerpf(cam.fov, clampf(target_fov + _fov_kick, 74.0, 108.0), minf(1.0, dt * 6.5))
+
+	# Crisp screen-edge radial speed lines + boost edge flash!
+	_boost_flash_t = maxf(0.0, _boost_flash_t - dt * 2.4)
+	var spd_kmh: float = _speed * 3.6
+	var target_sl: float = clampf((spd_kmh - 88.0) / 110.0, 0.0, 0.90) + dive_01 * 0.42 + _boost_flash_t * 0.35
+	_speed_lines_cur = lerpf(_speed_lines_cur, clampf(target_sl, 0.0, 1.0), minf(1.0, dt * 9.0))
+	hud.update_speed_lines(_speed_lines_cur, dive_01, _boost_flash_t)

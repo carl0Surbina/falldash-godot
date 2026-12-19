@@ -21,6 +21,7 @@ signal tilt_sensitivity_changed(val: float)
 signal bubble_pop_sfx
 signal control_settings_changed
 signal tutorial_dismissed
+signal level_selected(biome_idx: int)
 
 var steer_value: float = 0.0
 var drop_held: bool = false
@@ -64,6 +65,23 @@ var _tex_pause: Texture2D
 var _tex_play: Texture2D
 var _tex_fish: Texture2D
 var _tex_help: Texture2D
+var _tex_settings: Texture2D
+var _speed_lines_overlay: SpeedLinesOverlay
+var _pause_title_lbl: Label
+var _pause_resume_btn: Button
+var _pause_how_btn: Button
+var _pause_row3: HBoxContainer
+var _settings_done_btn: Button
+var _settings_from_menu: bool = false
+var _selected_level_idx: int = 0
+var _title_level_lbl: Label
+const LEVEL_NAMES: Array[String] = [
+	"AERO MEADOW",
+	"TROPICAL ATOLL",
+	"SUNSET HIGHLANDS",
+	"CRYSTAL ALPINE",
+	"GOLDEN DESERT",
+]
 var _tex_logo: Texture2D
 var _tex_bubble_orb: Texture2D
 var _tex_bubble_orb_p: Texture2D
@@ -235,6 +253,63 @@ class PerkOrbIcon extends Control:
 				draw_circle(c + Vector2(0.0, ir * 0.22), ir * 0.20, icon_color)
 
 
+class SpeedLinesOverlay extends Control:
+	var intensity: float = 0.0
+	var dive_tint: float = 0.0
+	var boost_flash: float = 0.0
+	var _t: float = 0.0
+
+	func _ready() -> void:
+		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _process(delta: float) -> void:
+		if visible:
+			_t += delta
+			queue_redraw()
+
+	func _draw() -> void:
+		if intensity < 0.01 and boost_flash < 0.01:
+			return
+		var vp: Vector2 = size if size.x > 10.0 else get_viewport_rect().size
+		var center := Vector2(vp.x * 0.5, vp.y * 0.52)
+		var max_r: float = vp.length() * 0.62
+		var count: int = 44
+		for i in range(count):
+			var fi: float = float(i)
+			var h1: float = fmod(sin(fi * 12.9898 + 4.1414) * 43758.5453, 1.0)
+			if h1 < 0.0:
+				h1 += 1.0
+			var h2: float = fmod(sin(fi * 78.233 + 1.732) * 28461.23, 1.0)
+			if h2 < 0.0:
+				h2 += 1.0
+			if h1 < (0.34 - intensity * 0.28):
+				continue
+			var ang: float = (fi / float(count)) * TAU + (h2 - 0.5) * 0.09
+			var dir := Vector2(cos(ang), sin(ang))
+			var perp := Vector2(-dir.y, dir.x)
+			var pulse: float = fmod(_t * (3.2 + h2 * 2.4) + h1 * 6.0, 1.0)
+			# Exact ray distance to viewport border so streaks frame all 4 edges cleanly on portrait 540x960!
+			var rx_lim: float = (vp.x * 0.5) / maxf(0.05, absf(dir.x))
+			var ry_lim: float = (vp.y * 0.52) / maxf(0.05, absf(dir.y))
+			var r_edge: float = minf(rx_lim, ry_lim)
+			var inner_frac: float = lerpf(0.88, 0.62, intensity) + h2 * 0.14 - pulse * 0.07
+			var r_in: float = r_edge * inner_frac
+			var r_out: float = r_edge * 1.08
+			var half_w: float = lerpf(1.8, 5.4, intensity * (0.45 + 0.55 * h1))
+			var p_tip: Vector2 = center + dir * r_in
+			var p_l: Vector2 = center + dir * r_out + perp * half_w
+			var p_r: Vector2 = center + dir * r_out - perp * half_w
+
+			var base_col: Color = Color(0.96, 0.99, 1.0).lerp(Color(0.56, 0.96, 1.0), dive_tint * 0.65)
+			if boost_flash > 0.05:
+				base_col = base_col.lerp(Color(1.0, 0.95, 0.66), boost_flash * 0.45)
+			var a: float = clampf(intensity * (0.42 + 0.46 * h1) + boost_flash * 0.25, 0.0, 0.88)
+			var c_tip := Color(base_col.r, base_col.g, base_col.b, 0.0)
+			var c_edge := Color(base_col.r, base_col.g, base_col.b, a)
+			draw_polygon(PackedVector2Array([p_tip, p_l, p_r]), PackedColorArray([c_tip, c_edge, c_edge]))
+
+
 class TitleBackdrop extends Control:
 	var _t: float = 0.0
 	var _bubbles: Array[Dictionary] = []
@@ -311,6 +386,8 @@ func _load_textures() -> void:
 	_tex_play = load("res://assets/ui/icon_play_orb.png")
 	_tex_fish = load("res://assets/ui/icon_fish_orb.png")
 	_tex_help = load("res://assets/ui/icon_help_orb.png")
+	if ResourceLoader.exists("res://assets/ui/icon_settings_orb.png"):
+		_tex_settings = load("res://assets/ui/icon_settings_orb.png")
 	_tex_logo = load("res://assets/ui/logo_falldash.png")
 	_tex_bubble_orb = load("res://assets/ui/btn_bubble_orb.png")
 	_tex_bubble_orb_p = load("res://assets/ui/btn_bubble_orb_pressed.png")
@@ -443,6 +520,10 @@ func _build_ui() -> void:
 	_hud_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hud_root.visible = false
 	add_child(_hud_root)
+
+	_speed_lines_overlay = SpeedLinesOverlay.new()
+	_speed_lines_overlay.visible = false
+	_hud_root.add_child(_speed_lines_overlay)
 
 	_top_margin_box = MarginContainer.new()
 	_top_margin_box.set_anchors_preset(Control.PRESET_TOP_WIDE)
@@ -665,6 +746,39 @@ func _build_title_overlay() -> void:
 	_style_label(_title_fish_pill_lbl, 20, Color(1.0, 1.0, 1.0), Color(0.02, 0.24, 0.46, 0.90), 4)
 	fish_pill.add_child(_title_fish_pill_lbl)
 
+	# Sleek Frutiger Aero Level Selector Pill (lets player jump straight into Golden Desert or any biome!)
+	var lvl_row := HBoxContainer.new()
+	lvl_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	lvl_row.add_theme_constant_override("separation", 10)
+	vb.add_child(lvl_row)
+
+	var prev_lvl := _make_gloss_button("◀", false, 54.0, 22)
+	prev_lvl.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	prev_lvl.custom_minimum_size = Vector2(64.0, 54.0)
+	prev_lvl.pressed.connect(func() -> void:
+		set_selected_level((_selected_level_idx - 1 + LEVEL_NAMES.size()) % LEVEL_NAMES.size(), true)
+	)
+	lvl_row.add_child(prev_lvl)
+
+	var lvl_pill := PanelContainer.new()
+	lvl_pill.custom_minimum_size = Vector2(310.0, 54.0)
+	lvl_pill.add_theme_stylebox_override("panel", _make_9p(_tex_pill_toast, 56.0, 16.0, 26.0, 10.0))
+	lvl_row.add_child(lvl_pill)
+
+	_title_level_lbl = Label.new()
+	_title_level_lbl.text = "COURSE · AERO MEADOW"
+	_title_level_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_style_label(_title_level_lbl, 18, Color(1.0, 1.0, 1.0), Color(0.02, 0.24, 0.46, 0.90), 4)
+	lvl_pill.add_child(_title_level_lbl)
+
+	var next_lvl := _make_gloss_button("▶", false, 54.0, 22)
+	next_lvl.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	next_lvl.custom_minimum_size = Vector2(64.0, 54.0)
+	next_lvl.pressed.connect(func() -> void:
+		set_selected_level((_selected_level_idx + 1) % LEVEL_NAMES.size(), true)
+	)
+	lvl_row.add_child(next_lvl)
+
 	# Two big thumb-friendly glossy pill buttons side-by-side: PLAY + FISH!
 	var btn_row := HBoxContainer.new()
 	btn_row.add_theme_constant_override("separation", 16)
@@ -678,10 +792,18 @@ func _build_title_overlay() -> void:
 	fish_btn.pressed.connect(func() -> void: show_fish_modal())
 	btn_row.add_child(fish_btn)
 
-	# Clean glossy HOW TO PLAY pill button below
-	var how_btn := _make_gloss_button("HOW TO PLAY", false, 68.0, 23, _tex_help)
+	# Crisp Frutiger Aero SETTINGS + HOW TO PLAY row directly on Main Menu!
+	var sub_row := HBoxContainer.new()
+	sub_row.add_theme_constant_override("separation", 14)
+	vb.add_child(sub_row)
+
+	var settings_btn := _make_gloss_button("SETTINGS", false, 68.0, 21, _tex_settings)
+	settings_btn.pressed.connect(func() -> void: show_settings_from_menu())
+	sub_row.add_child(settings_btn)
+
+	var how_btn := _make_gloss_button("HOW TO PLAY", false, 68.0, 20, _tex_help)
 	how_btn.pressed.connect(func() -> void: show_tutorial())
-	vb.add_child(how_btn)
+	sub_row.add_child(how_btn)
 
 
 func _build_fish_modal() -> void:
@@ -882,10 +1004,12 @@ func _build_pause_overlay() -> void:
 	title.text = "PAUSED"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_style_label(title, 34, Color(0.04, 0.22, 0.44), Color(1.0, 1.0, 1.0, 0.78), 3)
+	_pause_title_lbl = title
 	vb.add_child(title)
 
 	var res_btn := _make_gloss_button("RESUME", true, 66.0, 24)
 	res_btn.pressed.connect(func() -> void: resume_pressed.emit())
+	_pause_resume_btn = res_btn
 	vb.add_child(res_btn)
 
 	# Control Mode toggle (TILT / TOUCH DRAG)
@@ -966,10 +1090,12 @@ func _build_pause_overlay() -> void:
 
 	var how_btn := _make_gloss_button("HOW TO PLAY", false, 56.0, 19)
 	how_btn.pressed.connect(func() -> void: show_tutorial())
+	_pause_how_btn = how_btn
 	row2.add_child(how_btn)
 
 	var row3 := HBoxContainer.new()
 	row3.add_theme_constant_override("separation", 10)
+	_pause_row3 = row3
 	vb.add_child(row3)
 
 	var rst_btn := _make_gloss_button("RESTART", false, 56.0, 19)
@@ -979,6 +1105,11 @@ func _build_pause_overlay() -> void:
 	var sw_btn := _make_gloss_button("TITLE", false, 56.0, 19)
 	sw_btn.pressed.connect(func() -> void: switch_fish_pressed.emit())
 	row3.add_child(sw_btn)
+
+	_settings_done_btn = _make_gloss_button("DONE", true, 64.0, 24)
+	_settings_done_btn.visible = false
+	_settings_done_btn.pressed.connect(func() -> void: close_settings_to_menu())
+	vb.add_child(_settings_done_btn)
 
 
 func _build_gameover_overlay() -> void:
@@ -1133,6 +1264,8 @@ func show_fish_modal() -> void:
 
 func show_title() -> void:
 	_is_playing = false
+	if _speed_lines_overlay:
+		_speed_lines_overlay.visible = false
 	_reset_touches()
 	_update_joystick_visibility()
 	_hud_root.visible = false
@@ -1156,10 +1289,65 @@ func show_gameplay() -> void:
 
 
 func show_pause() -> void:
+	_settings_from_menu = false
 	_is_playing = false
 	_reset_touches()
 	_update_joystick_visibility()
+	if _pause_title_lbl:
+		_pause_title_lbl.text = "PAUSED"
+	if _pause_resume_btn:
+		_pause_resume_btn.visible = true
+	if _pause_how_btn:
+		_pause_how_btn.visible = true
+	if _pause_row3:
+		_pause_row3.visible = true
+	if _settings_done_btn:
+		_settings_done_btn.visible = false
 	_pause_overlay.visible = true
+
+
+func show_settings_from_menu() -> void:
+	_settings_from_menu = true
+	_is_playing = false
+	_reset_touches()
+	_update_joystick_visibility()
+	if _pause_title_lbl:
+		_pause_title_lbl.text = "SETTINGS"
+	if _pause_resume_btn:
+		_pause_resume_btn.visible = false
+	if _pause_how_btn:
+		_pause_how_btn.visible = false
+	if _pause_row3:
+		_pause_row3.visible = false
+	if _settings_done_btn:
+		_settings_done_btn.visible = true
+	_pause_overlay.visible = true
+
+
+func close_settings_to_menu() -> void:
+	_settings_from_menu = false
+	_pause_overlay.visible = false
+	_title_overlay.visible = true
+
+
+func set_selected_level(idx: int, emit_sig: bool = false) -> void:
+	_selected_level_idx = clampi(idx, 0, LEVEL_NAMES.size() - 1)
+	if _title_level_lbl:
+		_title_level_lbl.text = "COURSE · %s" % LEVEL_NAMES[_selected_level_idx]
+	if emit_sig:
+		level_selected.emit(_selected_level_idx)
+
+
+func update_speed_lines(intensity: float, dive_tint: float, boost_flash: float = 0.0) -> void:
+	if _speed_lines_overlay == null:
+		return
+	var vis: bool = _is_playing and (intensity > 0.01 or boost_flash > 0.01)
+	_speed_lines_overlay.visible = vis
+	if vis:
+		_speed_lines_overlay.intensity = clampf(intensity, 0.0, 1.0)
+		_speed_lines_overlay.dive_tint = clampf(dive_tint, 0.0, 1.0)
+		_speed_lines_overlay.boost_flash = clampf(boost_flash, 0.0, 1.0)
+		_speed_lines_overlay.queue_redraw()
 
 
 func show_gameover(stage_num: int, coins: int, dist_m: int) -> void:

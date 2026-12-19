@@ -18,10 +18,24 @@ const FISH_CATALOG: Array[Dictionary] = [
 ]
 
 var current_fish_id: String = "gary"
-var splatter_particles: CPUParticles3D
-var splatter_puddle: MeshInstance3D
 var _crashed: bool = false
 var _flop_t: float = 0.0
+var _pop_ring_t: float = 1.0
+var _pop_origin: Vector3 = Vector3.ZERO
+var _eject_pos: Vector3 = Vector3.ZERO
+var _eject_vel: Vector3 = Vector3.ZERO
+var _eject_rot: Vector3 = Vector3.ZERO
+var _eject_rot_vel: Vector3 = Vector3.ZERO
+var _eject_bounced: bool = false
+var _dive_aura_cur: float = 0.0
+
+var dive_aura_mesh: MeshInstance3D
+var dive_aura_mat: ShaderMaterial
+var dive_stream_particles: CPUParticles3D
+var pop_ring_mesh: MeshInstance3D
+var pop_ring_mesh_b: MeshInstance3D
+var pop_ring_mat: ShaderMaterial
+var pop_droplets_particles: CPUParticles3D
 
 var center_pivot: Node3D
 var shell_pivot: Node3D
@@ -112,6 +126,48 @@ func _ready() -> void:
 	shadow_mesh.material_override = shadow_mat
 	add_child(shadow_mesh)
 
+	# 4. Sleek translucent glowing water/air cone aura for aggressive Haste-style dives!
+	dive_aura_mesh = MeshInstance3D.new()
+	var cone := CylinderMesh.new()
+	cone.top_radius = 0.14
+	cone.bottom_radius = 1.62
+	cone.height = 3.85
+	cone.radial_segments = 32
+	cone.rings = 8
+	cone.cap_top = false
+	cone.cap_bottom = false
+	dive_aura_mesh.mesh = cone
+	dive_aura_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	dive_aura_mat = ShaderMaterial.new()
+	dive_aura_mat.shader = load("res://shaders/dive_aura.gdshader")
+	dive_aura_mat.render_priority = 2
+	dive_aura_mesh.material_override = dive_aura_mat
+	dive_aura_mesh.visible = false
+	center_pivot.add_child(dive_aura_mesh)
+
+	# 5. Crisp expanding iridescent soap-bubble POP shockwave rings (replaces water splatter!)
+	pop_ring_mat = ShaderMaterial.new()
+	pop_ring_mat.shader = load("res://shaders/bubble_pop_ring.gdshader")
+	pop_ring_mat.render_priority = 3
+	var pquad := QuadMesh.new()
+	pquad.size = Vector2(6.4, 6.4)
+
+	pop_ring_mesh = MeshInstance3D.new()
+	pop_ring_mesh.mesh = pquad
+	pop_ring_mesh.material_override = pop_ring_mat
+	pop_ring_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pop_ring_mesh.top_level = true
+	pop_ring_mesh.visible = false
+	add_child(pop_ring_mesh)
+
+	pop_ring_mesh_b = MeshInstance3D.new()
+	pop_ring_mesh_b.mesh = pquad
+	pop_ring_mesh_b.material_override = pop_ring_mat
+	pop_ring_mesh_b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pop_ring_mesh_b.top_level = true
+	pop_ring_mesh_b.visible = false
+	add_child(pop_ring_mesh_b)
+
 	_build_particles()
 
 func _make_fish_mat(col: Color, em_strength: float = 0.26, rough: float = 0.24, alpha: float = 1.0, double_sided: bool = false) -> StandardMaterial3D:
@@ -135,26 +191,6 @@ func _build_goldfish() -> void:
 	center_pivot.add_child(fish_root)
 	_rebuild_fish_mesh(current_fish_id)
 
-	# Glossy wet ground splash puddle shown when droplet bursts on crash!
-	splatter_puddle = MeshInstance3D.new()
-	var pm := CylinderMesh.new()
-	pm.top_radius = 2.4
-	pm.bottom_radius = 2.6
-	pm.height = 0.06
-	pm.radial_segments = 24
-	splatter_puddle.mesh = pm
-	var pmat := StandardMaterial3D.new()
-	pmat.albedo_color = Color(0.28, 0.88, 1.0, 0.62)
-	pmat.emission_enabled = true
-	pmat.emission = Color(0.32, 0.86, 1.0)
-	pmat.emission_energy_multiplier = 0.28
-	pmat.roughness = 0.05
-	pmat.metallic = 0.12
-	pmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	splatter_puddle.material_override = pmat
-	splatter_puddle.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	splatter_puddle.visible = false
-	add_child(splatter_puddle)
 
 func set_fish_type(fish_id: String) -> void:
 	current_fish_id = fish_id
@@ -666,7 +702,7 @@ func _build_particles() -> void:
 	bead_mesh.material = bead_mat
 
 	wake_particles = CPUParticles3D.new()
-	wake_particles.amount = 28
+	wake_particles.amount = 42
 	wake_particles.lifetime = 0.42
 	wake_particles.local_coords = false
 	wake_particles.position = Vector3(0.0, 0.55, 0.95)
@@ -812,6 +848,51 @@ func _build_particles() -> void:
 	landing_splash_particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(landing_splash_particles)
 
+	# 4. Crisp dive wind-stream micro-beads trailing upward/backward during fast-fall dives
+	dive_stream_particles = CPUParticles3D.new()
+	dive_stream_particles.amount = 36
+	dive_stream_particles.lifetime = 0.28
+	dive_stream_particles.local_coords = false
+	dive_stream_particles.emitting = false
+	dive_stream_particles.position = Vector3(0.0, 1.05, 0.0)
+	dive_stream_particles.mesh = mist_mesh
+	dive_stream_particles.direction = Vector3(0.0, 1.0, 0.35).normalized()
+	dive_stream_particles.spread = 22.0
+	dive_stream_particles.initial_velocity_min = 9.0
+	dive_stream_particles.initial_velocity_max = 17.0
+	dive_stream_particles.gravity = Vector3.ZERO
+	dive_stream_particles.scale_amount_min = 0.55
+	dive_stream_particles.scale_amount_max = 1.25
+	dive_stream_particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(dive_stream_particles)
+
+	# 5. Crisp soap-bubble POP micro-droplets burst (360-deg sparkling iridescent spray, ZERO water splatter!)
+	var pop_bead := SphereMesh.new()
+	pop_bead.radius = 0.095
+	pop_bead.height = 0.19
+	pop_bead.radial_segments = 10
+	pop_bead.rings = 6
+	pop_bead.material = bead_mat
+
+	pop_droplets_particles = CPUParticles3D.new()
+	pop_droplets_particles.amount = 64
+	pop_droplets_particles.lifetime = 0.62
+	pop_droplets_particles.one_shot = true
+	pop_droplets_particles.explosiveness = 0.98
+	pop_droplets_particles.local_coords = false
+	pop_droplets_particles.emitting = false
+	pop_droplets_particles.position = Vector3(0.0, 1.05, 0.0)
+	pop_droplets_particles.mesh = pop_bead
+	pop_droplets_particles.direction = Vector3(0.0, 0.35, 0.0)
+	pop_droplets_particles.spread = 180.0
+	pop_droplets_particles.initial_velocity_min = 6.5
+	pop_droplets_particles.initial_velocity_max = 16.5
+	pop_droplets_particles.gravity = Vector3(0.0, -14.0, 0.0)
+	pop_droplets_particles.scale_amount_min = 0.55
+	pop_droplets_particles.scale_amount_max = 1.45
+	pop_droplets_particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(pop_droplets_particles)
+
 func trigger_squash(strength: float = 1.0) -> void:
 	# Juicy underdamped liquid compression on landing / bounce!
 	var s: float = clampf(strength, 0.35, 1.45)
@@ -849,39 +930,6 @@ func set_preview_fish_hop(t_frac: float) -> void:
 	_preview_hop_t = t_frac
 
 
-	# Dramatic radial water splatter burst when droplet pops on obstacle crash!
-	var sp_mesh := SphereMesh.new()
-	sp_mesh.radius = 0.28
-	sp_mesh.height = 0.56
-	sp_mesh.radial_segments = 8
-	sp_mesh.rings = 5
-	var sp_mat := StandardMaterial3D.new()
-	sp_mat.albedo_color = Color(0.84, 0.99, 1.0, 0.94)
-	sp_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	sp_mat.roughness = 0.06
-	sp_mat.metallic = 0.08
-	sp_mat.emission_enabled = true
-	sp_mat.emission = Color(0.45, 0.92, 1.0)
-	sp_mat.emission_energy_multiplier = 0.65
-	sp_mesh.material = sp_mat
-
-	splatter_particles = CPUParticles3D.new()
-	splatter_particles.mesh = sp_mesh
-	splatter_particles.amount = 56
-	splatter_particles.lifetime = 1.25
-	splatter_particles.one_shot = true
-	splatter_particles.explosiveness = 0.98
-	splatter_particles.emitting = false
-	splatter_particles.local_coords = false
-	splatter_particles.direction = Vector3(0.0, 0.95, 0.0)
-	splatter_particles.spread = 115.0
-	splatter_particles.gravity = Vector3(0.0, -18.5, 0.0)
-	splatter_particles.initial_velocity_min = 5.5
-	splatter_particles.initial_velocity_max = 14.5
-	splatter_particles.scale_amount_min = 0.28
-	splatter_particles.scale_amount_max = 0.65
-	splatter_particles.position = Vector3(0.0, 0.65, 0.0)
-	add_child(splatter_particles)
 
 func _align_y_to(dir: Vector3) -> Basis:
 	if not dir.is_finite() or dir.length_squared() < 0.000001:
@@ -984,6 +1032,23 @@ func update_visual(dt: float, vel: Vector3, steer: float, grounded: bool, slammi
 	if dissolve_particles:
 		dissolve_particles.emitting = d_cl > 0.04
 
+	# Glowing translucent water/air dive cone aura & dive wind-stream particles!
+	var dive_target: float = 1.0 if (slamming and not grounded) else 0.0
+	_dive_aura_cur = lerpf(_dive_aura_cur, dive_target, minf(1.0, dt * 16.0))
+	if dive_aura_mesh and dive_aura_mat:
+		dive_aura_mesh.visible = _dive_aura_cur > 0.02
+		if dive_aura_mesh.visible:
+			dive_aura_mat.set_shader_parameter("aura_alpha", _dive_aura_cur * 0.92)
+			# Point narrow nose of cone along downward velocity vector (-Y of cone is wide trailing rim, +Y is tip)
+			var dive_dir: Vector3 = eff_vel.normalized()
+			dive_aura_mesh.basis = _align_y_to(dive_dir)
+			dive_aura_mesh.position = -dive_dir * 0.55
+	if dive_stream_particles:
+		dive_stream_particles.emitting = slamming and not grounded
+	if wake_particles:
+		wake_particles.emitting = not _crashed
+		wake_particles.scale_amount_max = lerpf(1.05, 1.65, speed_frac)
+
 	# 3. Juicy multi-frequency 3D liquid surface ripples + grounded belly flatten + turn slosh
 	_boost_glow = maxf(0.0, _boost_glow - dt * 1.9)
 	_wobble_pulse = maxf(0.0, _wobble_pulse - dt * 0.18)
@@ -1068,37 +1133,65 @@ func update_visual(dt: float, vel: Vector3, steer: float, grounded: bool, slammi
 
 
 func trigger_crash_splatter() -> void:
+	trigger_bubble_pop_crash(Vector3(0.0, 4.0, -24.0))
+
+func trigger_bubble_pop_crash(impact_vel: Vector3 = Vector3(0.0, 4.0, -24.0)) -> void:
 	_crashed = true
 	_flop_t = 0.0
+	_pop_ring_t = 0.0
+	_eject_bounced = false
+	_dive_aura_cur = 0.0
 	if shell_pivot != null:
 		shell_pivot.visible = false
 	if shadow_mesh != null:
 		shadow_mesh.visible = false
+	if dive_aura_mesh != null:
+		dive_aura_mesh.visible = false
+	if dive_stream_particles != null:
+		dive_stream_particles.emitting = false
 	if wake_particles != null:
 		wake_particles.emitting = false
 	if side_spray_l != null:
 		side_spray_l.emitting = false
 	if side_spray_r != null:
 		side_spray_r.emitting = false
-	if splatter_particles != null:
-		splatter_particles.restart()
-		splatter_particles.emitting = true
-	if burst_particles != null:
-		burst_particles.restart()
-		burst_particles.emitting = true
-	if splatter_puddle != null:
-		splatter_puddle.visible = true
-		splatter_puddle.scale = Vector3(0.35, 1.0, 0.35)
+
+	_pop_origin = center_pivot.global_position if center_pivot != null else global_position + Vector3(0.0, 1.0, 0.0)
+	if pop_ring_mesh != null and pop_ring_mat != null:
+		pop_ring_mat.set_shader_parameter("pop_progress", 0.02)
+		pop_ring_mesh.global_position = _pop_origin
+		pop_ring_mesh.rotation = Vector3.ZERO
+		pop_ring_mesh.visible = true
+	if pop_ring_mesh_b != null:
+		pop_ring_mesh_b.visible = false
+	if pop_droplets_particles != null:
+		pop_droplets_particles.global_position = _pop_origin
+		pop_droplets_particles.restart()
+		pop_droplets_particles.emitting = true
+
+	# Eject the fish forward & upward out of the popped bubble with lively tumbling spin!
+	_eject_pos = _pop_origin
+	var vx: float = clampf(impact_vel.x * 0.45 + randf_range(-2.2, 2.2), -6.0, 6.0)
+	var vz: float = clampf(impact_vel.z * 0.34, -14.0, -5.5)
+	_eject_vel = Vector3(vx, 10.8, vz)
+	_eject_rot = Vector3(0.35, 0.0, 0.25)
+	_eject_rot_vel = Vector3(9.2, 5.4, 11.8)
 
 func reset_from_crash() -> void:
 	_crashed = false
 	_flop_t = 0.0
+	_pop_ring_t = 1.0
+	_dive_aura_cur = 0.0
 	if shell_pivot != null:
 		shell_pivot.visible = true
 	if shadow_mesh != null:
 		shadow_mesh.visible = true
-	if splatter_puddle != null:
-		splatter_puddle.visible = false
+	if dive_aura_mesh != null:
+		dive_aura_mesh.visible = false
+	if pop_ring_mesh != null:
+		pop_ring_mesh.visible = false
+	if pop_ring_mesh_b != null:
+		pop_ring_mesh_b.visible = false
 	if fish_root != null:
 		fish_root.position = Vector3.ZERO
 		fish_root.rotation = Vector3.ZERO
@@ -1107,20 +1200,53 @@ func reset_from_crash() -> void:
 
 func update_flop(dt: float, ground_y: float) -> void:
 	_flop_t += dt
-	if splatter_puddle != null and splatter_puddle.visible:
-		var ps: float = lerpf(0.35, 1.55, minf(1.0, _flop_t * 3.8))
-		splatter_puddle.scale = Vector3(ps, 1.0, ps)
-		splatter_puddle.global_position = Vector3(global_position.x, ground_y + 0.14, global_position.z)
+
+	# Animate crisp expanding iridescent soap-bubble POP rings
+	if _pop_ring_t < 1.0:
+		_pop_ring_t = minf(1.0, _pop_ring_t + dt / 0.44)
+		if pop_ring_mat != null:
+			pop_ring_mat.set_shader_parameter("pop_progress", _pop_ring_t)
+		var cam := get_viewport().get_camera_3d()
+		if pop_ring_mesh != null:
+			pop_ring_mesh.global_position = _pop_origin
+			if cam != null:
+				pop_ring_mesh.look_at(cam.global_position, Vector3.UP)
+			pop_ring_mesh.visible = _pop_ring_t < 1.0
+		if pop_ring_mesh_b != null:
+			pop_ring_mesh_b.visible = false
+
+	# Simulate ejected fish arc -> soft bounce -> lively flop on terrain!
 	if fish_root != null:
-		var hop: float = absf(sin(_flop_t * 10.5)) * 0.52 * exp(-_flop_t * 0.55)
-		fish_root.global_position = Vector3(global_position.x, ground_y + 0.30 + hop, global_position.z)
-		fish_root.rotation = Vector3(
-			sin(_flop_t * 13.0) * 0.38,
-			_flop_t * 1.4,
-			PI * 0.46 + sin(_flop_t * 18.0) * 0.34
-		)
+		var floor_y: float = ground_y + 0.34
+		if _eject_pos.y > floor_y or _eject_vel.y > 0.0:
+			_eject_vel.y -= 28.0 * dt
+			_eject_pos += _eject_vel * dt
+			_eject_rot += _eject_rot_vel * dt
+			if _eject_pos.y <= floor_y:
+				_eject_pos.y = floor_y
+				if not _eject_bounced:
+					_eject_bounced = true
+					_eject_vel.y = absf(_eject_vel.y) * 0.36
+					_eject_vel.x *= 0.45
+					_eject_vel.z *= 0.45
+					_eject_rot_vel *= 0.45
+				else:
+					_eject_vel = Vector3.ZERO
+			fish_root.global_position = _eject_pos
+			fish_root.rotation = _eject_rot
+		else:
+			var hop: float = absf(sin(_flop_t * 11.5)) * 0.42 * exp(-maxf(0.0, _flop_t - 0.5) * 0.85)
+			fish_root.global_position = Vector3(_eject_pos.x, floor_y + hop, _eject_pos.z)
+			fish_root.rotation = Vector3(
+				sin(_flop_t * 14.0) * 0.36,
+				_eject_rot.y + _flop_t * 1.1,
+				PI * 0.46 + sin(_flop_t * 19.0) * 0.34
+			)
 	if fish_tail_pivot != null:
-		fish_tail_pivot.rotation.y = sin(_flop_t * 34.0) * 0.72
+		fish_tail_pivot.rotation.y = sin(_flop_t * 36.0) * 0.78
+
+func get_ejected_fish_pos() -> Vector3:
+	return _eject_pos if _crashed else global_position
 
 func trigger_water_splash(intensity: float = 1.0) -> void:
 	var s: float = clampf(intensity, 0.45, 1.4)

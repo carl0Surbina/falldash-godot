@@ -26,3 +26,14 @@ or whether a different CC0 flower should stand in.
 
 ## Bonus
 No butterfly model came with these packs.
+
+
+## Giant 2000s / Frutiger Aero Set-Pieces (v0.11.0)
+
+| File | Model | Author | Source | License |
+| --- | --- | --- | --- | --- |
+| setpiece_duck.glb | Rubber Duck (476 tris) | Poly by Google | https://poly.pizza/m/9pffFcv7LSm | CC-BY 3.0 — "Rubber Duck" by Poly by Google |
+| setpiece_beachball.glb | beach ball | the_ normalgamer | https://poly.pizza/m/4IwPTeOmq6c | CC-BY 3.0 — "beach ball" by the_ normalgamer |
+| setpiece_surfboard.glb | Surfboard (1,280 tris) | Poly by Google | https://poly.pizza/m/dkwqsVsI2R0 | CC-BY 3.0 — "Surfboard" by Poly by Google |
+| setpiece_crt.glb | CRT Monitor | Jarlan Perez | https://poly.pizza/m/8jVB0zIXKCv | CC-BY 3.0 — "CRT Monitor" by Jarlan Perez |
+| setpiece_boombox.glb | Boombox (1,168 tris) | Poly by Google | https://poly.pizza/m/4hZk7Fg8KiP | CC-BY 3.0 — "Boombox" by Poly by Google |

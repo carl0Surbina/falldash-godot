@@ -233,3 +233,20 @@ func play_ice_sparkle() -> void:
 
 func play_bubble_pop() -> void:
 	play_sfx("ui_bubble_pop", -3.0, 0.96, 1.08)
+
+func play_crash_bubble_pop() -> void:
+	# Crisp, punchy soap-bubble POP + lively fish-ejection whoosh (zero heavy water splatter!)
+	play_sfx("ui_bubble_pop", 0.5, 1.12, 1.24)
+	if not _pop_streams.is_empty():
+		_play_stream(_pop_streams[randi() % _pop_streams.size()], -1.5, 1.18, 1.32)
+	play_sfx("fish_leap", -3.0, 1.05, 1.18)
+
+func play_aero_bounce() -> void:
+	# Springy crystal Frutiger Aero dome bounce!
+	play_sfx("bubble2", -1.5, 1.18, 1.32)
+	play_sfx("bubble1", -4.5, 1.36, 1.50)
+
+func play_glass_ramp() -> void:
+	# Sleek glassy aqua ramp launch whoosh!
+	play_sfx("bubble1", -2.5, 1.12, 1.24)
+	play_sfx("skim", -6.5, 1.16, 1.28)
