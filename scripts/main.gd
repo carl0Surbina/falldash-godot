@@ -7,7 +7,7 @@ const SLAM_DOWN_V: float = -88.0
 const SLAM_INITIAL_KICK: float = -34.0
 const DASH_BOOST: float = 11.5
 const DASH_COOLDOWN: float = 2.5
-const STEER_MAX_LAT: float = 18.5
+const STEER_MAX_LAT: float = 24.5
 const GROUND_FRICTION: float = 0.036
 const AIR_DRAG: float = 0.005
 const MIN_SPEED: float = 16.0
@@ -192,6 +192,8 @@ var _cam_dist: float = 12.2
 var _air_time: float = 0.0
 var _coyote_timer: float = 0.0
 var _dash_cd: float = 0.0
+var _dash_items: int = 0
+var _lip_boost_window: float = 0.0
 var _air_dashes_left: int = 0
 var _attract_d: float = 0.0
 
@@ -239,11 +241,11 @@ func _setup_environment() -> void:
 
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_sky_contribution = 0.80
-	env.ambient_light_energy = 0.36
+	env.ambient_light_energy = 0.44
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 0.90
+	env.tonemap_exposure = 0.94
 	# gl_compatibility (GLES3) does not support Environment glow; keep colors bright via exposure instead.
 	env.glow_enabled = false
 	env.glow_intensity = 0.40
@@ -256,8 +258,8 @@ func _setup_environment() -> void:
 	env.fog_mode = Environment.FOG_MODE_DEPTH
 	env.fog_light_color = Color(0.58, 0.88, 1.0)
 	env.fog_light_energy = 1.0
-	env.fog_depth_begin = 260.0
-	env.fog_depth_end = 790.0
+	env.fog_depth_begin = 210.0
+	env.fog_depth_end = 650.0
 	env.fog_sky_affect = 0.0
 
 	var we := WorldEnvironment.new()
@@ -267,8 +269,9 @@ func _setup_environment() -> void:
 	_sun = DirectionalLight3D.new()
 	var sun := _sun
 	sun.light_color = Color(1.0, 0.99, 0.93)
-	sun.light_energy = 0.88
-	sun.shadow_enabled = true
+	sun.light_energy = 0.94
+	# v0.11.1 Mario Sunshine 60 FPS optimization: disable expensive real-time shadow maps (rely on crisp ground blob shadow!)
+	sun.shadow_enabled = false
 	sun.shadow_blur = 1.0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.directional_shadow_max_distance = 90.0
@@ -370,6 +373,8 @@ func _update_biome_atmosphere(player_d: float) -> String:
 	if _sun:
 		_sun.light_color = (b_a["sun"] as Color).lerp(b_b["sun"], st)
 
+	if audio != null:
+		audio.set_biome_music(idx_a)
 	return str(BIOMES[idx_a]["name"])
 
 func _start_attract() -> void:
@@ -503,6 +508,8 @@ func _on_fish_selected(fish_id: String) -> void:
 func _on_level_selected(biome_idx: int) -> void:
 	_start_biome_idx = clampi(biome_idx, 0, BIOMES.size() - 1)
 	course.start_biome_idx = _start_biome_idx
+	if audio != null:
+		audio.set_biome_music(_start_biome_idx)
 	if _state == "title":
 		course.build_stage(1)
 		_attract_d = 25.0
@@ -560,6 +567,10 @@ func _begin_stage(stage_num: int) -> void:
 	_cam_dist = 12.2
 	_air_time = 0.0
 	_dash_cd = 0.0
+	_dash_items = 0
+	_lip_boost_window = 0.0
+	hud.set_dash_item_count(0)
+	droplet.clear_desert_trail()
 	_invuln_timer = 0.0
 	_air_dashes_left = int(_stats["air_dashes"])
 
@@ -706,13 +717,15 @@ func _update_gameplay(dt: float) -> void:
 	var slam_held: bool = hud.drop_held
 	var jump_p: bool = hud.jump_pressed
 	var dash_p: bool = hud.dash_pressed
+	var lip_p: bool = hud.lip_boost_pressed
 	hud.consume_one_shot_inputs()
 
 	while rem > 0.0:
 		var step: float = minf(rem, sub_dt)
-		_physics_step(step, steer, slam_held, jump_p, dash_p)
+		_physics_step(step, steer, slam_held, jump_p, dash_p, lip_p)
 		jump_p = false
 		dash_p = false
+		lip_p = false
 		rem -= step
 
 	# Obstacle collision check (trees + side/front boulder crashes): costs 1 heart -> water splatter + fish flop at 0 HP!
@@ -749,8 +762,10 @@ func _update_gameplay(dt: float) -> void:
 	course.spawn_and_update_dew(dt, _pos, _grounded, _in_water, _speed)
 	skyline.update_skyline(dt, _pos, course.center_x(-_pos.z))
 	var gy: float = course.surface_height_at(_pos.x, _pos.z)
+	var surf_nrm: Vector3 = Vector3.UP if _in_water else course.normal_at(_pos.x, _pos.z)
 	droplet.global_position = _pos
-	droplet.update_visual(dt, _vel, steer, _grounded, _slamming, _in_water, gy, _invuln_timer > 0.0, _air_time, _fast_skimming, _dissolve_pct, Vector3.UP if _in_water else course.normal_at(_pos.x, _pos.z))
+	droplet.update_visual(dt, _vel, steer, _grounded, _slamming, _in_water, gy, _invuln_timer > 0.0, _air_time, _fast_skimming, _dissolve_pct, surf_nrm)
+	droplet.update_desert_trail(dt, _grounded and not _in_water and course.is_desert_at_d(maxf(0.0, -_pos.z)), _pos, surf_nrm, _vel, _speed * 3.6)
 
 	var items: Dictionary = course.animate_items(dt, _pos, float(_stats["magnet"]))
 	var c_gain: int = int(items["coins"])
@@ -763,6 +778,13 @@ func _update_gameplay(dt: float) -> void:
 		droplet.trigger_boost_flash()
 		audio.play_ring()
 		hud.show_toast("BOOST RING")
+	var d_gain: int = int(items.get("dash_items", 0))
+	if d_gain > 0:
+		_dash_items = mini(3, _dash_items + d_gain)
+		hud.set_dash_item_count(_dash_items)
+		droplet.trigger_boost_flash()
+		audio.play_ring()
+		hud.show_toast("HYDRO DASH ITEM!")
 
 	_update_camera(dt, steer)
 
@@ -843,23 +865,36 @@ func _handle_river_dissolve() -> void:
 	_speed = maxf(_speed, 26.0)
 	_vel = Vector3(_lat_vel * 0.4, 7.5, -_speed)
 
-func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool, dash_pressed: bool) -> void:
+func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool, dash_pressed: bool, lip_boost_pressed: bool = false) -> void:
 	if _dash_cd > 0.0:
 		_dash_cd = maxf(0.0, _dash_cd - dt)
+	if _lip_boost_window > 0.0:
+		_lip_boost_window = maxf(0.0, _lip_boost_window - dt)
 
-	if dash_pressed and bool(_stats["has_dash"]) and _dash_cd <= 0.0:
-		if _grounded or _air_dashes_left > 0:
-			if not _grounded:
-				_air_dashes_left -= 1
-			_dash_cd = DASH_COOLDOWN * float(_stats.get("dash_cd_mult", 1.0))
-			_fov_kick = minf(9.0, _fov_kick + 4.5)
-			_speed += DASH_BOOST * float(_stats["dash_power"])
-			_vel.z = -_speed
-			if not _grounded:
-				_vel.y = maxf(_vel.y, 2.5)
-			droplet.trigger_boost_flash()
-			audio.play_ring()
-			hud.show_toast("HYDRO DASH")
+	# Rare Collectible Hydro-Dash Item (triggered ONLY by bottom-left Item Bubble Button when holding >= 1!)
+	if dash_pressed and _dash_items > 0 and _dash_cd <= 0.0:
+		_dash_items -= 1
+		hud.set_dash_item_count(_dash_items)
+		_dash_cd = 0.6
+		_fov_kick = minf(12.0, _fov_kick + 6.0)
+		_speed += DASH_BOOST * 1.15 * float(_stats["dash_power"])
+		_vel.z = -_speed
+		if not _grounded:
+			_vel.y = maxf(_vel.y, 4.5)
+		droplet.trigger_boost_flash()
+		audio.play_ring()
+		hud.show_toast("HYDRO DASH!")
+
+	# Timed Ramp-Lip Mini-Boost (joystick up-slide ONLY rewards timing right at a ramp/palm/crest lip!)
+	if lip_boost_pressed and _lip_boost_window > 0.0:
+		_lip_boost_window = 0.0
+		_fov_kick = minf(11.0, _fov_kick + 4.2)
+		_speed = minf(float(_stats["top_speed"]) * 1.32, _speed + 10.5)
+		_vel.z = -_speed
+		_vel.y = minf(33.0, _vel.y + 4.0)
+		droplet.trigger_boost_flash()
+		audio.play_glass_ramp()
+		hud.show_toast("LIP BOOST!")
 
 	var target_lat: float = steer * STEER_MAX_LAT
 	_lat_vel = lerpf(_lat_vel, target_lat, minf(1.0, dt * 11.0))
@@ -962,6 +997,7 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 			_grounded = false
 			var ramp_lift: float = minf(slope * 4.8, 5.6) if slope > 0.08 else 0.0
 			_vel.y = clampf(slope * _speed * 1.12 + ramp_lift, -3.0, MAX_CREST_LAUNCH_VY)
+			_lip_boost_window = 0.32
 			return
 
 		var g_surf_y: float = course.surface_height_at(_pos.x, _pos.z)
@@ -1070,7 +1106,7 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 
 func _clamp_lateral() -> void:
 	var cx: float = course.center_x(-_pos.z)
-	var max_offset: float = 42.0
+	var max_offset: float = 46.0
 	if _pos.x < cx - max_offset:
 		_pos.x = cx - max_offset
 		_lat_vel = maxf(0.0, _lat_vel)
@@ -1083,8 +1119,10 @@ func _apply_rideable_launch(hit: Dictionary) -> void:
 	var r_mult: float = float(_stats.get("ramp_boost", 1.0))
 	_grounded = false
 	_pos.y = float(hit["top_y"]) + 0.32
-	_vel.y = clampf(float(hit.get("launch_vy", 18.0)) * r_mult, 12.0, 29.0)
-	_speed = minf(float(_stats["top_speed"]) * 1.30, _speed + float(hit.get("launch_boost", 8.0)) * r_mult)
+	_vel.y = clampf(float(hit.get("launch_vy", 18.0)) * r_mult, 12.0, 32.0)
+	_speed = minf(float(_stats["top_speed"]) * 1.32, _speed + float(hit.get("launch_boost", 8.0)) * r_mult)
+	if bool(hit.get("is_ramp", false)):
+		_lip_boost_window = 0.34
 	_air_time = 0.06
 	_slamming = false
 	_was_slamming_air = false
@@ -1118,6 +1156,8 @@ func _apply_rideable_launch(hit: Dictionary) -> void:
 			hud.show_toast("RETRO SKIM!")
 		"setpiece_boombox":
 			hud.show_toast("BOOM BOUNCE!")
+		"giant_palm":
+			hud.show_toast("PALM GLIDE!")
 		"root_ramp":
 			hud.show_toast("ROOT LAUNCH!")
 		_:

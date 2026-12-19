@@ -11,6 +11,8 @@ var _players: Array[AudioStreamPlayer] = []
 var _next_idx: int = 0
 
 var _bgm_player: AudioStreamPlayer
+var _bgm_tracks: Dictionary = {} # key -> { "player": AudioStreamPlayer, "weight": float }
+var _active_bgm_key: String = "meadow"
 var _wind_player: AudioStreamPlayer
 var _skim_player: AudioStreamPlayer
 var _river_player: AudioStreamPlayer
@@ -50,16 +52,26 @@ func _ready() -> void:
 		add_child(p)
 		_players.append(p)
 
-	# Continuous Frutiger Aero soundtrack player (seamlessly looping 48s track!)
-	_bgm_player = AudioStreamPlayer.new()
-	_bgm_player.volume_db = -11.0
-	add_child(_bgm_player)
-	if ResourceLoader.exists("res://assets/audio/bgm_frutiger_aero.ogg"):
-		var bgm := load("res://assets/audio/bgm_frutiger_aero.ogg") as AudioStreamOggVorbis
-		if bgm:
-			bgm.loop = true
-			_bgm_player.stream = bgm
-			_bgm_player.play()
+	# Biome-matched seamlessly looping soundtrack players with smooth ~1.8s crossfades!
+	var bgm_paths: Dictionary = {
+		"meadow": "res://assets/audio/bgm_frutiger_aero.ogg",
+		"alpine": "res://assets/audio/bgm_alpine_crystal.ogg",
+		"desert": "res://assets/audio/bgm_desert_journey.ogg",
+	}
+	for bkey in bgm_paths.keys():
+		var bp := AudioStreamPlayer.new()
+		bp.volume_db = -11.0 if bkey == "meadow" else -80.0
+		add_child(bp)
+		var bpath: String = str(bgm_paths[bkey])
+		if ResourceLoader.exists(bpath):
+			var bst := load(bpath) as AudioStreamOggVorbis
+			if bst:
+				bst.loop = true
+				bp.stream = bst
+				bp.play()
+		_bgm_tracks[bkey] = {"player": bp, "weight": 1.0 if bkey == "meadow" else 0.0}
+	if _bgm_tracks.has("meadow"):
+		_bgm_player = _bgm_tracks["meadow"]["player"] as AudioStreamPlayer
 
 	# Continuous speed-reactive airy wind loop
 	_wind_player = AudioStreamPlayer.new()
@@ -111,21 +123,48 @@ func _process(dt: float) -> void:
 		if _pop_streak_timer <= 0.0:
 			_pop_streak = 0
 
-	if _bgm_player and _bgm_player.stream:
-		var target_db: float = -11.0 - _bgm_duck * 7.0
-		if not music_enabled or muted:
-			target_db = -80.0
-		_bgm_player.volume_db = lerpf(_bgm_player.volume_db, target_db, minf(1.0, dt * 6.0))
-		if music_enabled and not muted and not _bgm_player.playing:
-			_bgm_player.play()
+	# Smooth ~1.8s crossfade across biome music tracks
+	var base_db: float = -11.0 - _bgm_duck * 7.0
+	var xfade_rate: float = dt / 1.8
+	for bkey in _bgm_tracks.keys():
+		var entry: Dictionary = _bgm_tracks[bkey]
+		var bp := entry["player"] as AudioStreamPlayer
+		if bp == null or bp.stream == null:
+			continue
+		var w: float = float(entry["weight"])
+		var tw: float = 1.0 if bkey == _active_bgm_key else 0.0
+		w = move_toward(w, tw, xfade_rate)
+		entry["weight"] = w
+		if not music_enabled or muted or w <= 0.002:
+			bp.volume_db = -80.0
+		else:
+			var gain_db: float = linear_to_db(clampf(w, 0.001, 1.0))
+			bp.volume_db = clampf(base_db + gain_db, -80.0, -4.0)
+			if not bp.playing:
+				bp.play()
+
+func set_biome_music(biome_idx: int) -> void:
+	var key: String = "meadow"
+	if biome_idx == 3:
+		key = "alpine"
+	elif biome_idx == 4:
+		key = "desert"
+	if _bgm_tracks.has(key):
+		_active_bgm_key = key
+
+func get_active_bgm_key() -> String:
+	return _active_bgm_key
 
 func set_music_enabled(enabled: bool) -> void:
 	music_enabled = enabled
-	if _bgm_player:
+	for bkey in _bgm_tracks.keys():
+		var bp := (_bgm_tracks[bkey]["player"]) as AudioStreamPlayer
+		if bp == null:
+			continue
 		if not enabled:
-			_bgm_player.volume_db = -80.0
-		elif not _bgm_player.playing and _bgm_player.stream:
-			_bgm_player.play()
+			bp.volume_db = -80.0
+		elif bkey == _active_bgm_key and not bp.playing and bp.stream:
+			bp.play()
 
 func set_bgm_ducked(ducked: bool) -> void:
 	_bgm_duck = 1.0 if ducked else 0.0

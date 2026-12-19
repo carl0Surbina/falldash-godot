@@ -28,6 +28,7 @@ var drop_held: bool = false
 var jump_held: bool = false
 var jump_pressed: bool = false
 var dash_pressed: bool = false
+var lip_boost_pressed: bool = false
 var tilt_sensitivity: float = 1.25
 var control_mode: String = "tilt" # "tilt" or "drag"
 var invert_tilt: bool = false
@@ -129,6 +130,7 @@ var _gameover_sub_lbl: Label
 
 var _tutorial_panel: TutorialPanel
 var _joystick: BubbleFishJoystick
+var _dash_item_btn: DashItemBubbleButton
 var _tilt_panel: PanelContainer
 
 const FISH_LIST := [
@@ -628,9 +630,17 @@ func _build_ui() -> void:
 	)
 	row.add_child(_pause_btn)
 
-	# Liquid-cyan progress tube tucked cleanly inside the bottom of the top capsule!
+	# Liquid-cyan progress tube inset cleanly inside the straight span of the top rounded capsule!
+	var prog_pad := MarginContainer.new()
+	prog_pad.add_theme_constant_override("margin_left", 32)
+	prog_pad.add_theme_constant_override("margin_right", 32)
+	prog_pad.add_theme_constant_override("margin_top", 0)
+	prog_pad.add_theme_constant_override("margin_bottom", 0)
+	prog_pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cap_v.add_child(prog_pad)
+
 	var prog_bg := Panel.new()
-	prog_bg.custom_minimum_size = Vector2(0.0, 12.0)
+	prog_bg.custom_minimum_size = Vector2(0.0, 11.0)
 	prog_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var pbg_st := StyleBoxFlat.new()
 	pbg_st.bg_color = Color(0.03, 0.24, 0.46, 0.56)
@@ -638,7 +648,7 @@ func _build_ui() -> void:
 	pbg_st.set_border_width_all(1)
 	pbg_st.set_corner_radius_all(6)
 	prog_bg.add_theme_stylebox_override("panel", pbg_st)
-	cap_v.add_child(prog_bg)
+	prog_pad.add_child(prog_bg)
 
 	_prog_fill = ColorRect.new()
 	_prog_fill.color = Color(0.24, 0.96, 1.0, 0.95)
@@ -1186,29 +1196,57 @@ func set_control_settings(mode: String, inv: bool) -> void:
 
 
 func _update_joystick_visibility() -> void:
+	var hud_on: bool = _is_playing and _hud_root != null and _hud_root.visible
 	if _joystick:
-		var show: bool = (not tilt_enabled) and _is_playing and _hud_root != null and _hud_root.visible
+		var show: bool = (not tilt_enabled) and hud_on
 		_joystick.visible = show
 		if not show:
 			_joystick.reset_stick()
+	if _dash_item_btn:
+		_dash_item_btn.visible = hud_on
+
+func set_dash_item_count(cnt: int) -> void:
+	if _dash_item_btn:
+		_dash_item_btn.set_count(cnt)
 
 
 func _build_joystick() -> void:
+	# Bottom-right translucent water-bubble joystick (comfortable right-thumb placement!)
 	_joystick = BubbleFishJoystick.new()
 	_joystick.name = "BubbleFishJoystick"
-	_joystick.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	_joystick.anchor_left = 0.5
-	_joystick.anchor_right = 0.5
+	_joystick.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_joystick.anchor_left = 1.0
+	_joystick.anchor_right = 1.0
 	_joystick.anchor_top = 1.0
 	_joystick.anchor_bottom = 1.0
-	_joystick.offset_left = -95.0
-	_joystick.offset_right = 95.0
-	_joystick.offset_top = -192.0
-	_joystick.offset_bottom = -2.0
+	_joystick.offset_left = -204.0
+	_joystick.offset_right = -14.0
+	_joystick.offset_top = -204.0
+	_joystick.offset_bottom = -14.0
 	_joystick.visible = false
-	_joystick.dash_flicked.connect(func() -> void: dash_pressed = true)
+	# Up-flick only triggers timed Ramp-Lip Mini-Boost (never free anytime dash!)
+	_joystick.dash_flicked.connect(func() -> void: lip_boost_pressed = true)
 	add_child(_joystick)
 	_refresh_joystick_fish()
+
+	# Symmetrical bottom-left glossy Frutiger Aero Rare-Item Dash bubble button (visible in both Joystick & Tilt modes!)
+	_dash_item_btn = DashItemBubbleButton.new()
+	_dash_item_btn.name = "DashItemBubbleButton"
+	_dash_item_btn.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	_dash_item_btn.anchor_left = 0.0
+	_dash_item_btn.anchor_right = 0.0
+	_dash_item_btn.anchor_top = 1.0
+	_dash_item_btn.anchor_bottom = 1.0
+	_dash_item_btn.offset_left = 22.0
+	_dash_item_btn.offset_right = 142.0
+	_dash_item_btn.offset_top = -170.0
+	_dash_item_btn.offset_bottom = -50.0
+	_dash_item_btn.visible = false
+	_dash_item_btn.item_triggered.connect(func() -> void:
+		dash_pressed = true
+		play_bubble_pop_fx(_dash_item_btn)
+	)
+	add_child(_dash_item_btn)
 
 
 func _refresh_joystick_fish() -> void:
@@ -1537,6 +1575,7 @@ func set_abilities(_has_jump: bool, _has_dash: bool) -> void:
 func consume_one_shot_inputs() -> void:
 	jump_pressed = false
 	dash_pressed = false
+	lip_boost_pressed = false
 
 
 func set_hud_visible(vis: bool) -> void:
@@ -1558,6 +1597,7 @@ func _reset_touches() -> void:
 	jump_held = false
 	jump_pressed = false
 	dash_pressed = false
+	lip_boost_pressed = false
 
 
 func _process(delta: float) -> void:
@@ -1668,7 +1708,7 @@ func _input(event: InputEvent) -> void:
 				if dy < -65.0 and elapsed_ms <= 300:
 					_touch_swiped_dash = true
 					drop_held = false
-					dash_pressed = true
+					lip_boost_pressed = true
 
 
 ## v0.10.1 Bubble-Fish Virtual Joystick (shown only when Tilt Controls is OFF).
@@ -1859,3 +1899,81 @@ class BubbleFishJoystick extends Control:
 		draw_circle(ep, 3.6, Color(1.0, 1.0, 1.0, 0.98))
 		draw_circle(ep + Vector2(0.8 * face, 0.2), 2.0, Color(0.05, 0.08, 0.14, 1.0))
 		draw_circle(ep + Vector2(1.4 * face, -0.6), 0.8, Color(1.0, 1.0, 1.0, 1.0))
+
+
+## Symmetrical Bottom-Left Glossy Frutiger Aero Rare-Item Hydro-Dash Bubble Button
+class DashItemBubbleButton extends Control:
+	signal item_triggered
+	var _count: int = 0
+	var _pulse_t: float = 0.0
+	var _pressed_anim: float = 0.0
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_STOP
+
+	func set_count(cnt: int) -> void:
+		_count = maxi(0, cnt)
+		queue_redraw()
+
+	func _process(delta: float) -> void:
+		_pulse_t += delta * 3.4
+		if _pressed_anim > 0.0:
+			_pressed_anim = maxf(0.0, _pressed_anim - delta * 5.0)
+		if _count > 0 or _pressed_anim > 0.0:
+			queue_redraw()
+
+	func _gui_input(event: InputEvent) -> void:
+		var pressed_now: bool = false
+		if event is InputEventScreenTouch and (event as InputEventScreenTouch).pressed:
+			pressed_now = true
+		elif event is InputEventMouseButton and (event as InputEventMouseButton).pressed and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+			pressed_now = true
+		if pressed_now and _count > 0:
+			_pressed_anim = 1.0
+			item_triggered.emit()
+			accept_event()
+
+	func _draw() -> void:
+		var c: Vector2 = size * 0.5
+		var r: float = minf(size.x, size.y) * 0.44
+		var charged: bool = _count > 0
+		var pulse: float = (sin(_pulse_t) * 0.5 + 0.5) if charged else 0.0
+		var sc: float = 1.0 - _pressed_anim * 0.10 + pulse * (0.04 if charged else 0.0)
+		var rr: float = r * sc
+
+		# Outer radiant golden-aqua glow ring when holding a rare Hydro-Dash item
+		if charged:
+			draw_circle(c, rr + 8.0 + pulse * 4.0, Color(0.24, 0.96, 1.0, 0.22 + pulse * 0.16))
+			draw_circle(c, rr + 3.0, Color(1.0, 0.88, 0.34, 0.32 + pulse * 0.18))
+
+		# Translucent glossy water-bubble body (dimmed when empty, vivid golden-aqua when charged!)
+		var body_col: Color = Color(0.06, 0.56, 0.82, 0.68) if charged else Color(0.06, 0.28, 0.46, 0.26)
+		var rim_col: Color = Color(0.92, 0.99, 1.0, 0.94) if charged else Color(0.82, 0.96, 1.0, 0.36)
+		draw_circle(c, rr, body_col)
+		if charged:
+			draw_circle(c + Vector2(0.0, rr * 0.14), rr * 0.78, Color(0.24, 0.90, 1.0, 0.38))
+		draw_arc(c, rr, 0.0, TAU, 40, rim_col, 3.0 if charged else 1.8, true)
+
+		# Crisp Frutiger Aero top-left glass specular crescent
+		draw_circle(c + Vector2(-rr * 0.32, -rr * 0.36), rr * 0.22, Color(1.0, 1.0, 1.0, 0.55 if charged else 0.20))
+
+		# Crisp vector Hydro-Dash lightning-wave / double-chevron icon!
+		var icon_col: Color = Color(1.0, 0.95, 0.54, 0.98) if charged else Color(0.84, 0.95, 1.0, 0.32)
+		var bolt := PackedVector2Array([
+			c + Vector2(rr * 0.10, -rr * 0.48),
+			c + Vector2(-rr * 0.30, rr * 0.04),
+			c + Vector2(rr * 0.02, rr * 0.04),
+			c + Vector2(-rr * 0.12, rr * 0.48),
+			c + Vector2(rr * 0.32, -rr * 0.06),
+			c + Vector2(rr * 0.00, -rr * 0.06),
+		])
+		draw_colored_polygon(bolt, icon_col)
+
+		# Count badge if > 1
+		if _count > 1:
+			var bc: Vector2 = c + Vector2(rr * 0.68, -rr * 0.64)
+			draw_circle(bc, 14.0, Color(1.0, 0.78, 0.12, 0.96))
+			draw_arc(bc, 14.0, 0.0, TAU, 20, Color(1.0, 1.0, 1.0, 0.95), 2.0, true)
+			var f: Font = ThemeDB.fallback_font
+			if f:
+				draw_string(f, bc + Vector2(-6.0, 6.0), str(_count), HORIZONTAL_ALIGNMENT_CENTER, -1, 16, Color(0.05, 0.16, 0.28))

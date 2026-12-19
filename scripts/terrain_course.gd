@@ -3,21 +3,22 @@ extends Node3D
 
 # v0.6.0: Silky-smooth rolling hills, zero jagged lagoon rims, truly endless streaming (240m bands + 1800m Biome Gates),
 # and zero-stutter WorkerThreadPool async chunk streaming (< 1.5ms main-thread update_chunks)!
+const COURSE_HALF_WIDTH: float = 36.0
 const CHUNK_LEN: float = 48.0
-const STEP_X: float = 3.0
+const STEP_X: float = 4.5
 const STEP_Z: float = 3.0
-const CELLS_X: int = 72
+const CELLS_X: int = 64
 const CELLS_Z: int = 16
 const POOL_CHUNKS: int = 12
-const GRASS_TUFTS_PER_CHUNK: int = 5400
+const GRASS_TUFTS_PER_CHUNK: int = 2700
 const GRASS_HEIGHT_MULT: float = 1.5
 
-const FAR_CHUNK_LEN: float = 72.0
-const FAR_STEP_X: float = 8.0
-const FAR_STEP_Z: float = 8.0
-const FAR_CELLS_X: int = 38
-const FAR_CELLS_Z: int = 9
-const FAR_POOL_CHUNKS: int = 10
+const FAR_CHUNK_LEN: float = 80.0
+const FAR_STEP_X: float = 12.0
+const FAR_STEP_Z: float = 10.0
+const FAR_CELLS_X: int = 40
+const FAR_CELLS_Z: int = 8
+const FAR_POOL_CHUNKS: int = 14
 
 const BAND_LEN: float = 240.0
 const ZONE_LEN: float = 1800.0
@@ -93,6 +94,9 @@ var rideables: Array[Dictionary] = []
 var tree_trunks: Array[Dictionary] = []
 var boost_rings: Array[Dictionary] = []
 var coins: Array[Dictionary] = []
+var dash_pickups: Array[Dictionary] = []
+var _dash_item_mesh: Mesh
+var _dash_item_mat: StandardMaterial3D
 
 var _bands_root: Node3D
 var _tree_scenes: Array[PackedScene] = []
@@ -147,11 +151,11 @@ func _build_grass_cluster_mesh() -> ArrayMesh:
 
 	# (origin_xz, base_width, height, yaw, outward_arch)
 	var blades: Array = [
-		[Vector3(-0.34, 0.0, -0.18), 0.21, 0.62, 0.35, 0.32],
-		[Vector3( 0.28, 0.0, -0.24), 0.20, 0.70, 1.62, 0.36],
-		[Vector3( 0.02, 0.0,  0.04), 0.22, 0.74, 2.85, 0.30],
-		[Vector3(-0.24, 0.0,  0.30), 0.20, 0.58, 4.10, 0.34],
-		[Vector3( 0.32, 0.0,  0.22), 0.20, 0.66, 5.38, 0.35],
+		[Vector3(-0.36, 0.0, -0.18), 0.28, 0.64, 0.35, 0.32],
+		[Vector3( 0.30, 0.0, -0.24), 0.27, 0.72, 1.62, 0.36],
+		[Vector3( 0.02, 0.0,  0.04), 0.30, 0.76, 2.85, 0.30],
+		[Vector3(-0.26, 0.0,  0.32), 0.27, 0.60, 4.10, 0.34],
+		[Vector3( 0.34, 0.0,  0.22), 0.27, 0.68, 5.38, 0.35],
 	]
 
 	for b in blades:
@@ -313,6 +317,19 @@ func _init_materials_and_assets() -> void:
 	_pickup_mesh.height = 1.24
 	_pickup_mesh.radial_segments = 16
 	_pickup_mesh.rings = 10
+
+	_dash_item_mesh = SphereMesh.new()
+	(_dash_item_mesh as SphereMesh).radius = 0.95
+	(_dash_item_mesh as SphereMesh).height = 1.90
+	(_dash_item_mesh as SphereMesh).radial_segments = 16
+	(_dash_item_mesh as SphereMesh).rings = 10
+	_dash_item_mat = StandardMaterial3D.new()
+	_dash_item_mat.albedo_color = Color(1.0, 0.88, 0.28, 0.96)
+	_dash_item_mat.emission_enabled = true
+	_dash_item_mat.emission = Color(0.24, 0.96, 1.0)
+	_dash_item_mat.emission_energy_multiplier = 1.35
+	_dash_item_mat.metallic = 0.35
+	_dash_item_mat.roughness = 0.08
 
 	_gate_mat = StandardMaterial3D.new()
 	_gate_mat.albedo_color = Color(0.95, 0.99, 1.0)
@@ -489,7 +506,7 @@ func _init_chunk_pool() -> void:
 		g_mmi.name = "Grass_%d" % i
 		g_mmi.material_override = _blade_mat
 		g_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		g_mmi.visibility_range_end = 138.0
+		g_mmi.visibility_range_end = 112.0
 		g_mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -708,7 +725,7 @@ func _prime_initial_chunks(player_z: float) -> void:
 
 	var cur_far: int = int(floor(-player_z / FAR_CHUNK_LEN))
 	for i in range(FAR_POOL_CHUNKS):
-		var fidx: int = cur_far + 4 + i
+		var fidx: int = cur_far + 3 + i
 		var fdata: Dictionary = _compute_far_chunk_data(fidx, gen)
 		_commit_far_chunk(_far_chunks[i], fdata)
 
@@ -752,11 +769,15 @@ func _base_height_at(x: float, z: float) -> float:
 	var wave1: float = sin(d * 0.028 + 0.55) * 12.2 + sin(d * 0.0145 - 0.45) * 7.8
 	var wave2: float = cos(d * 0.0095 + 0.9) * 4.4 + sin(d * 0.046 + 0.25) * 2.1
 	var lateral_dx: float = x - center_x(d)
-	var bowl: float = minf(24.0, (lateral_dx * lateral_dx) * 0.0026)
-	var cross_roll: float = sin(x * 0.026 + d * 0.011) * 2.8 + cos(x * 0.018 - d * 0.014) * 2.0
-	var gentle_swell: float = sin(x * 0.017 + d * 0.022 + 1.4) * 1.9
+	var abs_lat: float = absf(lateral_dx)
+	# Wide playable valley (+/-36m) -> gentle scenic flanking hills -> smoothly descending outer terrain wings!
+	var bowl: float = minf(16.0, (lateral_dx * lateral_dx) * 0.0014)
+	var outer_t: float = clampf((abs_lat - 64.0) / 86.0, 0.0, 1.0)
+	var outer_drop: float = -outer_t * outer_t * 30.0
+	var cross_roll: float = sin(x * 0.022 + d * 0.011) * 2.6 + cos(x * 0.015 - d * 0.014) * 1.8
+	var gentle_swell: float = sin(x * 0.015 + d * 0.020 + 1.4) * 1.7
 
-	var h: float = base_drop + wave1 + wave2 + bowl + cross_roll + gentle_swell + _ramp_boost_at(x, d)
+	var h: float = base_drop + wave1 + wave2 + bowl + outer_drop + cross_roll + gentle_swell + _ramp_boost_at(x, d)
 
 	if d < 28.0:
 		var smooth_b: float = _quintic(d / 28.0)
@@ -973,7 +994,7 @@ func update_chunks(player_z: float) -> void:
 			var tid: int = WorkerThreadPool.add_task(_worker_build_near.bind(cidx, gen))
 			_active_task_ids.append(tid)
 	for i in range(FAR_POOL_CHUNKS + 2):
-		var fidx: int = cur_far + 4 + i
+		var fidx: int = cur_far + 3 + i
 		if not have_far.has(fidx) and not _pending_far.has(fidx):
 			_pending_far[fidx] = true
 			var ftid: int = WorkerThreadPool.add_task(_worker_build_far.bind(fidx, gen))
@@ -998,10 +1019,10 @@ func _update_grass_lod(player_chunk: int) -> void:
 		var g_mmi := c["grass"] as MultiMeshInstance3D
 		var mm := g_mmi.multimesh
 		var full_cnt: int = int(c["grass_count"])
-		if dist_chunks >= -1 and dist_chunks <= 2:
+		if dist_chunks >= -1 and dist_chunks <= 1:
 			mm.visible_instance_count = full_cnt
-		elif dist_chunks >= 3 and dist_chunks <= 4:
-			mm.visible_instance_count = int(float(full_cnt) * 0.55)
+		elif dist_chunks == 2:
+			mm.visible_instance_count = int(float(full_cnt) * 0.50)
 		else:
 			mm.visible_instance_count = 0
 
@@ -1023,9 +1044,7 @@ func _worker_build_far(far_idx: int, gen: int) -> void:
 
 func _compute_near_chunk_data(chunk_idx: int, gen: int) -> Dictionary:
 	var z_start: float = -float(chunk_idx) * CHUNK_LEN
-	var d_mid: float = float(chunk_idx) * CHUNK_LEN + CHUNK_LEN * 0.5
-	var raw_x0: float = center_x(d_mid) - float(CELLS_X) * STEP_X * 0.5
-	var x_origin: float = floor(raw_x0 / STEP_X) * STEP_X
+	var half_span_x: float = float(CELLS_X) * STEP_X * 0.5
 
 	var vx_count: int = CELLS_X + 1
 	var vz_count: int = CELLS_Z + 1
@@ -1038,10 +1057,12 @@ func _compute_near_chunk_data(chunk_idx: int, gen: int) -> Dictionary:
 	var l_mask := PackedFloat32Array()
 	l_mask.resize(grid_total)
 
+	# Bit-exact row-wise center_x(-wz) alignment guarantees 100% seamless stitching across chunk boundaries (ZERO floating lips!)
 	for iz in range(vz_count):
 		var wz: float = z_start - float(iz) * STEP_Z
+		var row_x0: float = center_x(-wz) - half_span_x
 		for ix in range(vx_count):
-			var wx: float = x_origin + float(ix) * STEP_X
+			var wx: float = row_x0 + float(ix) * STEP_X
 			var vi: int = iz * vx_count + ix
 			heights[vi] = height_at(wx, wz)
 			var linfo: Vector2 = _lagoon_info_at(wx, wz)
@@ -1061,8 +1082,9 @@ func _compute_near_chunk_data(chunk_idx: int, gen: int) -> Dictionary:
 
 	for iz in range(vz_count):
 		var wz: float = z_start - float(iz) * STEP_Z
+		var row_x0: float = center_x(-wz) - half_span_x
 		for ix in range(vx_count):
-			var wx: float = x_origin + float(ix) * STEP_X
+			var wx: float = row_x0 + float(ix) * STEP_X
 			var vi: int = iz * vx_count + ix
 			verts[vi] = Vector3(wx, heights[vi], wz)
 			# Smooth analytical central-difference normals on edges + smoothed local grid inside
@@ -1141,9 +1163,10 @@ func _compute_near_chunk_data(chunk_idx: int, gen: int) -> Dictionary:
 	var count: int = 0
 	# v0.10.1: grass now spans the FULL near-terrain width (72 cells x 3 m = 216 m) so drifting far
 	# sideways never reveals bare flat grass. Same ~1.36 m jittered grid spacing as before.
-	var span_x: float = float(CELLS_X) * STEP_X - 2.0
-	var gx_n: int = int(round(span_x / 1.36))
-	var gz_n: int = 36
+	# Lean 60 FPS grass grid spanning +/-68m across playable valley & flanking hills (2700 tufts/chunk even coverage!)
+	var span_x: float = 136.0
+	var gx_n: int = 90
+	var gz_n: int = 30
 	var dx_cell: float = span_x / float(gx_n)
 	var dz_cell: float = CHUNK_LEN / float(gz_n)
 	for iz_g in range(gz_n):
@@ -1160,8 +1183,9 @@ func _compute_near_chunk_data(chunk_idx: int, gen: int) -> Dictionary:
 			# Crystal Alpine (Biome 3, snowy) has way less grass (~12% sparse frosty tufts peeking through snow)!
 			if zone_i == 3 and _hash_f(cell_id, chunk_idx + 313) > 0.12:
 				continue
-			var wx: float = center_x(d_pt) - span_x * 0.5 + (float(ix_g) + rng.randf_range(0.12, 0.88)) * dx_cell
-			var fx: float = (wx - x_origin) / STEP_X
+			var row_cx: float = center_x(d_pt)
+			var wx: float = row_cx - span_x * 0.5 + (float(ix_g) + rng.randf_range(0.12, 0.88)) * dx_cell
+			var fx: float = (wx - (row_cx - half_span_x)) / STEP_X
 			var fz: float = (z_start - wz) / STEP_Z
 			var ix0: int = clampi(int(floor(fx)), 0, CELLS_X - 1)
 			var iz0: int = clampi(int(floor(fz)), 0, CELLS_Z - 1)
@@ -1229,9 +1253,7 @@ func _compute_near_chunk_data(chunk_idx: int, gen: int) -> Dictionary:
 
 func _compute_far_chunk_data(far_idx: int, gen: int) -> Dictionary:
 	var z_start: float = -float(far_idx) * FAR_CHUNK_LEN
-	var d_mid: float = float(far_idx) * FAR_CHUNK_LEN + FAR_CHUNK_LEN * 0.5
-	var raw_x0: float = center_x(d_mid) - float(FAR_CELLS_X) * FAR_STEP_X * 0.5
-	var x_origin: float = floor(raw_x0 / FAR_STEP_X) * FAR_STEP_X
+	var half_span_x: float = float(FAR_CELLS_X) * FAR_STEP_X * 0.5
 
 	var vx_count: int = FAR_CELLS_X + 1
 	var vz_count: int = FAR_CELLS_Z + 1
@@ -1246,10 +1268,12 @@ func _compute_far_chunk_data(far_idx: int, gen: int) -> Dictionary:
 	uvs.resize(grid_total)
 	colors.resize(grid_total)
 
+	# Bit-exact row-wise center_x(-wz) alignment across far chunks (480m wide, 1,120m look-ahead!)
 	for iz in range(vz_count):
 		var wz: float = z_start - float(iz) * FAR_STEP_Z
+		var row_x0: float = center_x(-wz) - half_span_x
 		for ix in range(vx_count):
-			var wx: float = x_origin + float(ix) * FAR_STEP_X
+			var wx: float = row_x0 + float(ix) * FAR_STEP_X
 			var vi: int = iz * vx_count + ix
 			var wy: float = height_at(wx, wz) - 0.18
 			verts[vi] = Vector3(wx, wy, wz)
@@ -1363,6 +1387,7 @@ func _rebuild_active_lookups() -> void:
 	tree_trunks.clear()
 	boost_rings.clear()
 	coins.clear()
+	dash_pickups.clear()
 	for k in _bands.keys():
 		var b: Dictionary = _bands[k]
 		water_pools.append_array(b["lagoons"])
@@ -1370,6 +1395,8 @@ func _rebuild_active_lookups() -> void:
 		tree_trunks.append_array(b["trunks"])
 		boost_rings.append_array(b["rings"])
 		coins.append_array(b["coins"])
+		if b.has("dash_pickups"):
+			dash_pickups.append_array(b["dash_pickups"])
 
 func _spawn_band(band_idx: int, immediate_trees: bool = false) -> void:
 	var d_start: float = float(band_idx) * BAND_LEN
@@ -1383,6 +1410,8 @@ func _spawn_band(band_idx: int, immediate_trees: bool = false) -> void:
 	var b_trunks: Array[Dictionary] = []
 	var b_rings: Array[Dictionary] = []
 	var b_coins: Array[Dictionary] = []
+	var b_dash_pickups: Array[Dictionary] = []
+	var clear_zones: Array[Vector2] = [] # [d_min, d_max] reserved strictly for intentional Flow Sequences!
 
 	var rng := RandomNumberGenerator.new()
 	rng.seed = stage_seed + band_idx * 4999 + 131
@@ -1401,12 +1430,15 @@ func _spawn_band(band_idx: int, immediate_trees: bool = false) -> void:
 				b_lagoons.append(r)
 				_spawn_river_mesh(root, r)
 
+	# 2b-v11.1: Hand-Authored Intentional Flow Sequence Director (Colossal Haste-Scale Landmarks, Giant Arching Palms & Rare Dash Orb!)
+	_spawn_flow_sequence(root, band_idx, d_start, d_end, is_desert_band, b_rideables, b_dash_pickups, clear_zones, rng)
+
 	# 2. Trees & sculpted mossy river-boulders
 	var d: float = maxf(42.0, d_start + 8.0)
 	while d < d_end - 8.0:
 		var cx: float = center_x(d)
 		for side in [-1.0, 1.0]:
-			var offset: float = side * rng.randf_range(16.0, 36.0)
+			var offset: float = side * rng.randf_range(26.0, 48.0)
 			var px: float = cx + offset
 			var pz: float = -d + rng.randf_range(-10.0, 10.0)
 			if is_near_water(px, pz, 8.0):
@@ -1435,9 +1467,14 @@ func _spawn_band(band_idx: int, immediate_trees: bool = false) -> void:
 					"radius": maxf(1.15, sc * 0.44),
 				})
 
-		if rng.randf() < 0.45:
+		var in_seq_corridor: bool = false
+		for cz in clear_zones:
+			if d >= cz.x and d <= cz.y:
+				in_seq_corridor = true
+				break
+		if not in_seq_corridor and rng.randf() < 0.34:
 			var rside: float = -1.0 if rng.randf() < 0.5 else 1.0
-			var rx: float = cx + rside * rng.randf_range(9.5, 22.0)
+			var rx: float = cx + rside * rng.randf_range(18.0, 32.0)
 			var rz: float = -d - rng.randf_range(6.0, 18.0)
 			if not is_near_water(rx, rz, 6.5) and normal_at(rx, rz).y >= 0.82:
 				var rsc: float = rng.randf_range(0.62, 0.98)
@@ -1462,20 +1499,9 @@ func _spawn_band(band_idx: int, immediate_trees: bool = false) -> void:
 		d += rng.randf_range(28.0, 44.0)
 
 	# 2b. Rideable Natural Mossy Ramp Rocks & Curved Fallen Root-Ramp Trees (launch Gary into downhill slopes!)
-	var rp_d: float = maxf(68.0, d_start + 32.0)
-	while rp_d < d_end - 28.0:
-		var rcx0: float = center_x(rp_d) + rng.randf_range(-10.0, 10.0)
-		var rpz: float = -rp_d
-		if not is_near_water(rcx0, rpz, 12.0) and normal_at(rcx0, rpz).y >= 0.78:
-			var rpy: float = height_at(rcx0, rpz)
-			if rng.randf() < 0.55:
-				_spawn_ramp_rock(root, Vector3(rcx0, rpy, rpz), b_rideables)
-			else:
-				_spawn_root_ramp_tree(root, Vector3(rcx0, rpy, rpz), b_rideables)
-		rp_d += rng.randf_range(76.0, 112.0)
+	# (Random rock/root ramps replaced by intentional Flow Sequence Director below for clean Haste readability!)
 
-	# 2b-v11. Elevated Curved Aqua-Glass Ramps, Bouncy Frutiger Aero Glass Domes & Giant 2000s Set-Pieces!
-	_spawn_v11_platforms_and_setpieces(root, d_start, d_end, b_rideables, rng)
+
 
 	# 2c. Sculpted Curved Palm Trees via MultiMesh (ONLY on sandy riverbanks in Aero Meadow & coastal Tropical Atoll!)
 	if zone_b == 0 or zone_b == 1:
@@ -1550,6 +1576,7 @@ func _spawn_band(band_idx: int, immediate_trees: bool = false) -> void:
 		"trunks": b_trunks,
 		"rings": b_rings,
 		"coins": b_coins,
+		"dash_pickups": b_dash_pickups,
 	}
 
 func _spawn_milestone_gate(parent: Node3D, gate_d: float) -> void:
@@ -1809,7 +1836,24 @@ func animate_items(dt: float, player_pos: Vector3, magnet_radius: float) -> Dict
 			node.scale = Vector3(1.35, 1.35, 1.35)
 			ring_hit = true
 
-	return {"coins": coins_gained, "ring": ring_hit}
+	var dash_gained: int = 0
+	for dp in dash_pickups:
+		if bool(dp["collected"]):
+			continue
+		var dnode := dp["node"] as Node3D
+		if not is_instance_valid(dnode):
+			continue
+		var dpos: Vector3 = dnode.position
+		if absf(dpos.z - player_pos.z) > 140.0:
+			continue
+		dnode.position.y = float(dp["base_y"]) + sin(t_now * 1.3 + dpos.z * 0.2) * 0.42
+		dnode.rotate_y(dt * 2.2)
+		if (player_pos + Vector3(0.0, 1.0, 0.0) - dnode.position).length() < 3.4:
+			dp["collected"] = true
+			dnode.visible = false
+			dash_gained += 1
+
+	return {"coins": coins_gained, "ring": ring_hit, "dash_items": dash_gained}
 
 
 func _course_yaw_at(d: float) -> float:
@@ -2511,182 +2555,287 @@ func _build_aero_bounce_dome_mesh() -> ArrayMesh:
 	st.generate_normals()
 	return st.commit()
 
-func _spawn_v11_platforms_and_setpieces(parent: Node3D, d_start: float, d_end: float, b_rideables: Array[Dictionary], rng: RandomNumberGenerator) -> void:
-	# 1. Elevated Curved Aqua-Glass Ramps (1-2 per 240m band, super readable along racing line!)
-	var g_offsets: Array[float] = [44.0, 162.0]
-	for off in g_offsets:
-		var gd: float = d_start + off + rng.randf_range(-10.0, 10.0)
-		if gd < 52.0 or gd >= d_end - 18.0:
-			continue
-		var gx: float = center_x(gd) + rng.randf_range(-11.0, 11.0)
-		var gz: float = -gd
-		if is_near_water(gx, gz, 14.0):
-			continue
-		var gy: float = height_at(gx, gz)
-		var elev: float = rng.randf_range(0.4, 3.2)
-		var rmi := MeshInstance3D.new()
-		rmi.mesh = _glass_ramp_mesh
-		rmi.material_override = _glass_ramp_mat
-		rmi.position = Vector3(gx, gy + elev, gz)
-		rmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		rmi.visibility_range_end = 340.0
-		parent.add_child(rmi)
-		b_rideables.append({
-			"x": gx, "z": gz,
-			"base_y": gy + elev,
-			"rise_h": 4.2,
-			"top_y": gy + elev + 4.2,
-			"half_w": 4.8,
-			"half_len": 8.0,
-			"radius": 8.2,
-			"launch_vy": 23.0,
-			"launch_boost": 11.5,
-			"kind": "glass_ramp",
-			"is_ramp": true,
-		})
+func _spawn_glass_ramp_at(parent: Node3D, gx: float, gz: float, elev: float, b_rideables: Array[Dictionary]) -> void:
+	var gy: float = height_at(gx, gz)
+	var rmi := MeshInstance3D.new()
+	rmi.mesh = _glass_ramp_mesh
+	rmi.material_override = _glass_ramp_mat
+	rmi.position = Vector3(gx, gy + elev, gz)
+	rmi.scale = Vector3(1.22, 1.18, 1.25)
+	rmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	rmi.visibility_range_end = 480.0
+	parent.add_child(rmi)
+	b_rideables.append({
+		"x": gx, "z": gz,
+		"base_y": gy + elev,
+		"rise_h": 5.0,
+		"top_y": gy + elev + 5.0,
+		"half_w": 5.8,
+		"half_len": 10.0,
+		"radius": 10.5,
+		"launch_vy": 26.5,
+		"launch_boost": 14.0,
+		"kind": "glass_ramp",
+		"is_ramp": true,
+	})
 
-	# 2. Bouncy Frutiger Aero Glass Domes / Water Pads (2 per 240m band — chain sky-bounces!)
-	var d_offsets: Array[float] = [96.0, 206.0]
-	for off in d_offsets:
-		var dd: float = d_start + off + rng.randf_range(-10.0, 10.0)
-		if dd < 60.0 or dd >= d_end - 16.0:
-			continue
-		var dx: float = center_x(dd) + rng.randf_range(-13.0, 13.0)
-		var dz: float = -dd
-		if is_near_water(dx, dz, 14.0):
-			continue
-		var dy: float = height_at(dx, dz)
-		var dome_root := Node3D.new()
-		dome_root.position = Vector3(dx, dy - 0.15, dz)
-		parent.add_child(dome_root)
+func _spawn_aero_dome_at(parent: Node3D, dx: float, dz: float, scale_mult: float, b_rideables: Array[Dictionary]) -> void:
+	var dy: float = height_at(dx, dz)
+	var dome_root := Node3D.new()
+	dome_root.position = Vector3(dx, dy - 0.15, dz)
+	dome_root.scale = Vector3.ONE * scale_mult
+	parent.add_child(dome_root)
 
-		var dmi := MeshInstance3D.new()
-		dmi.mesh = _bounce_dome_mesh
-		dmi.material_override = _bounce_dome_mat
-		dmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		dmi.visibility_range_end = 340.0
-		dome_root.add_child(dmi)
+	var dmi := MeshInstance3D.new()
+	dmi.mesh = _bounce_dome_mesh
+	dmi.material_override = _bounce_dome_mat
+	dmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	dmi.visibility_range_end = 480.0
+	dome_root.add_child(dmi)
 
-		var rim_mi := MeshInstance3D.new()
-		rim_mi.mesh = _bounce_rim_mesh
-		rim_mi.material_override = _bounce_rim_mat
-		rim_mi.position = Vector3(0.0, 0.25, 0.0)
-		rim_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		rim_mi.visibility_range_end = 340.0
-		dome_root.add_child(rim_mi)
+	var rim_mi := MeshInstance3D.new()
+	rim_mi.mesh = _bounce_rim_mesh
+	rim_mi.material_override = _bounce_rim_mat
+	rim_mi.position = Vector3(0.0, 0.25, 0.0)
+	rim_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	rim_mi.visibility_range_end = 480.0
+	dome_root.add_child(rim_mi)
 
-		b_rideables.append({
-			"x": dx, "z": dz,
-			"top_y": dy + 2.50,
-			"radius": 5.1,
-			"launch_vy": 25.5,
-			"launch_boost": 10.8,
-			"kind": "aero_dome",
-			"is_dome": true,
-			"node": dome_root,
-		})
+	b_rideables.append({
+		"x": dx, "z": dz,
+		"top_y": dy + 2.65 * scale_mult,
+		"radius": 5.4 * scale_mult,
+		"launch_vy": 28.0,
+		"launch_boost": 13.0,
+		"kind": "aero_dome",
+		"is_dome": true,
+		"node": dome_root,
+	})
 
-	# 3. Giant Surreal 2000s / Frutiger Aero Set-Pieces half-buried in hills & golden desert dunes!
-	if _setpiece_meshes.is_empty():
+func _spawn_giant_arching_palm_at(parent: Node3D, px: float, pz: float, lean_yaw: float, sc: float, b_rideables: Array[Dictionary], rng: RandomNumberGenerator) -> void:
+	if _glb_palm_meshes.is_empty():
 		return
-	var sp_slots: Array[float] = [70.0, 184.0]
-	var sp_keys: Array[String] = ["duck", "beachball", "surfboard", "crt", "boombox"]
-	var band_i: int = int(round(d_start / BAND_LEN))
-	for si in range(sp_slots.size()):
-		var sd: float = d_start + sp_slots[si] + rng.randf_range(-8.0, 8.0)
-		if sd < 58.0 or sd >= d_end - 18.0:
-			continue
-		var side_sign: float = -1.0 if ((band_i + si) % 2 == 0) else 1.0
-		var sx: float = center_x(sd) + side_sign * rng.randf_range(7.0, 15.5)
-		var sz: float = -sd
-		if is_near_water(sx, sz, 15.0):
-			continue
-		var sy: float = height_at(sx, sz)
-		var sp_key: String = sp_keys[(band_i * 2 + si) % sp_keys.size()]
-		if not _setpiece_meshes.has(sp_key):
-			continue
-		var smi := MeshInstance3D.new()
-		smi.mesh = _setpiece_meshes[sp_key] as Mesh
-		smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		smi.visibility_range_end = 360.0
-		parent.add_child(smi)
+	var py: float = height_at(px, pz)
+	var pmi := MeshInstance3D.new()
+	pmi.mesh = _glb_palm_meshes[rng.randi() % _glb_palm_meshes.size()]
+	pmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pmi.visibility_range_end = 520.0
+	# Lean gracefully forward (-Z) into a sweeping 26-34m rideable Haste sky-arch!
+	pmi.position = Vector3(px, py - 0.8, pz + 10.0)
+	pmi.rotation = Vector3(deg_to_rad(-48.0), lean_yaw, deg_to_rad(rng.randf_range(-6.0, 6.0)))
+	pmi.scale = Vector3.ONE * sc
+	parent.add_child(pmi)
+	b_rideables.append({
+		"x": px, "z": pz,
+		"base_y": py + 0.4,
+		"rise_h": 9.2,
+		"top_y": py + 9.6,
+		"half_w": 5.2,
+		"half_len": 13.0,
+		"radius": 13.5,
+		"launch_vy": 26.8,
+		"launch_boost": 13.5,
+		"kind": "giant_palm",
+		"is_ramp": true,
+	})
 
-		match sp_key:
-			"surfboard":
-				# Giant 19m glossy surfboard half-buried as an angled launch ramp!
-				smi.position = Vector3(sx, sy + 1.2, sz)
-				smi.rotation = Vector3(deg_to_rad(18.0), deg_to_rad(90.0), deg_to_rad(4.0))
-				smi.scale = Vector3.ONE * 0.056
-				b_rideables.append({
-					"x": sx, "z": sz,
-					"base_y": sy + 0.5,
-					"rise_h": 4.8,
-					"top_y": sy + 5.3,
-					"half_w": 3.4,
-					"half_len": 8.6,
-					"radius": 8.8,
-					"launch_vy": 23.5,
-					"launch_boost": 12.0,
-					"kind": "setpiece_surfboard",
-					"is_ramp": true,
-				})
-			"beachball":
-				# Giant 10.5m glossy bouncy beach ball half-embedded in grass/sand!
-				smi.position = Vector3(sx, sy + 1.4, sz)
-				smi.rotation = Vector3(deg_to_rad(16.0), rng.randf_range(0.0, TAU), deg_to_rad(-12.0))
-				smi.scale = Vector3.ONE * 6.8
-				b_rideables.append({
-					"x": sx, "z": sz,
-					"top_y": sy + 6.3,
-					"radius": 5.3,
-					"launch_vy": 24.5,
-					"launch_boost": 10.5,
-					"kind": "setpiece_beachball",
-					"is_bouncy": true,
-					"node": smi,
-				})
-			"duck":
-				# Giant 10.8m glossy yellow rubber ducky half-embedded in the hill/dune!
-				smi.position = Vector3(sx, sy - 2.6, sz)
-				smi.rotation = Vector3(deg_to_rad(-12.0), rng.randf_range(-0.6, 0.6) + PI * 0.35, deg_to_rad(14.0))
-				smi.scale = Vector3.ONE * 2.55
-				b_rideables.append({
-					"x": sx, "z": sz,
-					"top_y": sy + 6.2,
-					"radius": 5.0,
-					"launch_vy": 22.0,
-					"launch_boost": 9.8,
-					"kind": "setpiece_duck",
-					"is_bouncy": false,
-					"node": smi,
-				})
-			"crt":
-				# Giant 8.5m early-2000s CRT Monitor half-buried tilted in grass/sand!
-				smi.position = Vector3(sx, sy + 1.6, sz)
-				smi.rotation = Vector3(deg_to_rad(-22.0), rng.randf_range(-0.45, 0.45), deg_to_rad(14.0))
-				smi.scale = Vector3.ONE * 13.8
-				b_rideables.append({
-					"x": sx, "z": sz,
-					"top_y": sy + 6.0,
-					"radius": 4.4,
-					"launch_vy": 19.5,
-					"launch_boost": 9.0,
-					"kind": "setpiece_crt",
-					"is_bouncy": false,
-					"node": smi,
-				})
-			"boombox":
-				# Giant 11m retro boombox half-buried in the slope!
-				smi.position = Vector3(sx, sy - 1.6, sz)
-				smi.rotation = Vector3(deg_to_rad(-16.0), rng.randf_range(-0.4, 0.4), deg_to_rad(-10.0))
-				smi.scale = Vector3.ONE * 5.6
-				b_rideables.append({
-					"x": sx, "z": sz,
-					"top_y": sy + 5.8,
-					"radius": 4.8,
-					"launch_vy": 20.5,
-					"launch_boost": 9.5,
-					"kind": "setpiece_boombox",
-					"is_bouncy": false,
-					"node": smi,
-				})
+func _spawn_colossal_setpiece_at(parent: Node3D, sp_key: String, sx: float, sz: float, b_rideables: Array[Dictionary], rng: RandomNumberGenerator) -> void:
+	if not _setpiece_meshes.has(sp_key):
+		return
+	var sy: float = height_at(sx, sz)
+	var smi := MeshInstance3D.new()
+	smi.mesh = _setpiece_meshes[sp_key] as Mesh
+	smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	smi.visibility_range_end = 540.0
+	parent.add_child(smi)
+
+	match sp_key:
+		"surfboard":
+			# Colossal ~36m glossy surfboard sky-ramp!
+			smi.position = Vector3(sx, sy + 2.4, sz)
+			smi.rotation = Vector3(deg_to_rad(19.0), deg_to_rad(90.0), deg_to_rad(3.0))
+			smi.scale = Vector3.ONE * 0.105
+			b_rideables.append({
+				"x": sx, "z": sz,
+				"base_y": sy + 0.6,
+				"rise_h": 9.4,
+				"top_y": sy + 10.0,
+				"half_w": 5.8,
+				"half_len": 16.5,
+				"radius": 17.0,
+				"launch_vy": 28.5,
+				"launch_boost": 15.0,
+				"kind": "setpiece_surfboard",
+				"is_ramp": true,
+			})
+		"beachball":
+			# Colossal ~24m diameter half-buried glossy bouncy beach ball!
+			smi.position = Vector3(sx, sy + 2.8, sz)
+			smi.rotation = Vector3(deg_to_rad(14.0), rng.randf_range(0.0, TAU), deg_to_rad(-10.0))
+			smi.scale = Vector3.ONE * 14.2
+			b_rideables.append({
+				"x": sx, "z": sz,
+				"top_y": sy + 13.4,
+				"radius": 11.6,
+				"launch_vy": 29.5,
+				"launch_boost": 14.0,
+				"kind": "setpiece_beachball",
+				"is_bouncy": true,
+				"node": smi,
+			})
+		"duck":
+			# Colossal ~22m glossy yellow rubber ducky half-embedded in the hill/dune!
+			smi.position = Vector3(sx, sy - 5.2, sz)
+			smi.rotation = Vector3(deg_to_rad(-10.0), rng.randf_range(-0.35, 0.35) + PI * 0.35, deg_to_rad(10.0))
+			smi.scale = Vector3.ONE * 5.0
+			b_rideables.append({
+				"x": sx, "z": sz,
+				"top_y": sy + 12.2,
+				"radius": 10.5,
+				"launch_vy": 26.5,
+				"launch_boost": 12.8,
+				"kind": "setpiece_duck",
+				"is_bouncy": true,
+				"node": smi,
+			})
+		"crt":
+			# Colossal ~20m early-2000s CRT Monolith half-buried in grass/sand!
+			smi.position = Vector3(sx, sy + 3.2, sz)
+			smi.rotation = Vector3(deg_to_rad(-20.0), rng.randf_range(-0.35, 0.35), deg_to_rad(12.0))
+			smi.scale = Vector3.ONE * 26.5
+			b_rideables.append({
+				"x": sx, "z": sz,
+				"top_y": sy + 11.6,
+				"radius": 9.6,
+				"launch_vy": 25.0,
+				"launch_boost": 12.0,
+				"kind": "setpiece_crt",
+				"is_bouncy": false,
+				"node": smi,
+			})
+		"boombox":
+			# Colossal ~22m retro boombox landmark!
+			smi.position = Vector3(sx, sy - 3.2, sz)
+			smi.rotation = Vector3(deg_to_rad(-14.0), rng.randf_range(-0.3, 0.3), deg_to_rad(-8.0))
+			smi.scale = Vector3.ONE * 11.0
+			b_rideables.append({
+				"x": sx, "z": sz,
+				"top_y": sy + 11.4,
+				"radius": 10.2,
+				"launch_vy": 25.5,
+				"launch_boost": 12.2,
+				"kind": "setpiece_boombox",
+				"is_bouncy": false,
+				"node": smi,
+			})
+
+func _spawn_rare_dash_pickup(parent: Node3D, bx: float, by: float, bz: float, b_dash_pickups: Array[Dictionary]) -> void:
+	var holder := Node3D.new()
+	holder.position = Vector3(bx, by, bz)
+	parent.add_child(holder)
+
+	var orb := MeshInstance3D.new()
+	orb.mesh = _dash_item_mesh
+	orb.material_override = _dash_item_mat
+	orb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	orb.visibility_range_end = 360.0
+	holder.add_child(orb)
+
+	# Glowing halo ring around the rare Hydro-Dash pickup so it reads unmistakably from 120m away!
+	var halo := MeshInstance3D.new()
+	var htorus := TorusMesh.new()
+	htorus.inner_radius = 1.25
+	htorus.outer_radius = 1.48
+	htorus.rings = 20
+	htorus.ring_segments = 10
+	halo.mesh = htorus
+	halo.material_override = _bounce_rim_mat
+	halo.rotation_degrees = Vector3(65.0, 0.0, 22.0)
+	halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	halo.visibility_range_end = 360.0
+	holder.add_child(halo)
+
+	b_dash_pickups.append({"node": holder, "base_y": by, "collected": false})
+
+func _spawn_flow_sequence(parent: Node3D, band_idx: int, d_start: float, d_end: float, is_desert_band: bool, b_rideables: Array[Dictionary], b_dash_pickups: Array[Dictionary], clear_zones: Array[Vector2], rng: RandomNumberGenerator) -> void:
+	# Clean Hand-Authored Flow Sequence Director: 1 intentional monumental sequence per 240m band with generous breathing room!
+	var seq_type: int = band_idx % 4
+	var lane_shift: float = rng.randf_range(-8.0, 8.0)
+
+	if seq_type == 0:
+		# SEQUENCE 1: Curved Aqua-Glass Ramp -> Aligned Bouncy Aero Dome Sky-Chain (~84m arc!)
+		var d1: float = maxf(64.0, d_start + 54.0)
+		var d2: float = d1 + 84.0
+		if d2 < d_end - 22.0:
+			var x1: float = center_x(d1) + lane_shift
+			var x2: float = center_x(d2) + lane_shift * 0.85
+			if not is_near_water(x1, -d1, 14.0):
+				_spawn_glass_ramp_at(parent, x1, -d1, 0.6, b_rideables)
+			if not is_near_water(x2, -d2, 14.0):
+				_spawn_aero_dome_at(parent, x2, -d2, 1.35, b_rideables)
+			clear_zones.append(Vector2(d1 - 36.0, d2 + 42.0))
+			# Rare Hydro-Dash collectible floating cleanly at the apex between ramp & dome!
+			var dm: float = (d1 + d2) * 0.5
+			var xm: float = lerpf(x1, x2, 0.5)
+			_spawn_rare_dash_pickup(parent, xm, height_at(xm, -dm) + 9.5, -dm, b_dash_pickups)
+			# Monumental Haste-scale framing landmark & giant arching palm on the flanking ridge so vista reads immediately!
+			var d_lm: float = d2 + 48.0
+			if d_lm < d_end - 12.0:
+				var x_lm: float = center_x(d_lm) + 20.0
+				if not is_near_water(x_lm, -d_lm, 16.0):
+					_spawn_colossal_setpiece_at(parent, "duck" if not is_desert_band else "boombox", x_lm, -d_lm, b_rideables, rng)
+				if not is_desert_band and not _glb_palm_meshes.is_empty():
+					var x_pl: float = center_x(d2 + 24.0) - 18.0
+					if not is_near_water(x_pl, -(d2 + 24.0), 14.0):
+						_spawn_giant_arching_palm_at(parent, x_pl, -(d2 + 24.0), deg_to_rad(-10.0), 5.2, b_rideables, rng)
+	elif seq_type == 1:
+		# SEQUENCE 2: Colossal 36m Surfboard Sky-Vault!
+		var d1: float = maxf(76.0, d_start + 82.0)
+		var x1: float = center_x(d1) + lane_shift * 0.6
+		if not is_near_water(x1, -d1, 16.0):
+			_spawn_colossal_setpiece_at(parent, "surfboard", x1, -d1, b_rideables, rng)
+		clear_zones.append(Vector2(d1 - 40.0, d1 + 96.0))
+		# Optional scenic colossal landmark framing the outer vista (~26m off-center)
+		var d_bg: float = d_start + 178.0
+		var side_bg: float = 1.0 if (band_idx % 2 == 0) else -1.0
+		var x_bg: float = center_x(d_bg) + side_bg * 24.0
+		if not is_near_water(x_bg, -d_bg, 18.0):
+			_spawn_colossal_setpiece_at(parent, "beachball" if not is_desert_band else "crt", x_bg, -d_bg, b_rideables, rng)
+	elif seq_type == 2:
+		# SEQUENCE 3: Giant Arching Rideable Palm Glide Line (2-3 sweeping 28m palms -> Bounce Dome!)
+		var d1: float = maxf(68.0, d_start + 52.0)
+		var d2: float = d1 + 68.0
+		var d3: float = d2 + 72.0
+		var x1: float = center_x(d1) - 6.0
+		var x2: float = center_x(d2) + 5.0
+		var x3: float = center_x(d3) + 2.0
+		if not is_desert_band and not _glb_palm_meshes.is_empty():
+			if not is_near_water(x1, -d1, 14.0):
+				_spawn_giant_arching_palm_at(parent, x1, -d1, deg_to_rad(8.0), 4.6, b_rideables, rng)
+			if not is_near_water(x2, -d2, 14.0):
+				_spawn_giant_arching_palm_at(parent, x2, -d2, deg_to_rad(-6.0), 5.0, b_rideables, rng)
+		else:
+			# In Golden Desert, use colossal tilted surfboard + oasis glass ramp!
+			_spawn_glass_ramp_at(parent, x1, -d1, 0.8, b_rideables)
+			_spawn_colossal_setpiece_at(parent, "surfboard", x2, -d2, b_rideables, rng)
+		if d3 < d_end - 18.0 and not is_near_water(x3, -d3, 14.0):
+			_spawn_aero_dome_at(parent, x3, -d3, 1.35, b_rideables)
+		clear_zones.append(Vector2(d1 - 36.0, d3 + 40.0))
+		# Rare Hydro-Dash collectible every 2nd cycle
+		if (band_idx % 8) == 2:
+			var xm: float = lerpf(x1, x2, 0.5)
+			var dm: float = (d1 + d2) * 0.5
+			_spawn_rare_dash_pickup(parent, xm, height_at(xm, -dm) + 8.5, -dm, b_dash_pickups)
+	else:
+		# SEQUENCE 4: Approach Glass Ramp -> Colossal Half-Buried 2000s Landmark Pass (~82m arc!)
+		var d1: float = maxf(68.0, d_start + 54.0)
+		var d2: float = d1 + 82.0
+		var x1: float = center_x(d1) + lane_shift * 0.7
+		var x2: float = center_x(d2) + lane_shift * 0.7
+		if not is_near_water(x1, -d1, 14.0):
+			_spawn_glass_ramp_at(parent, x1, -d1, 0.5, b_rideables)
+		var sp_pool: Array[String] = ["beachball", "duck", "boombox", "crt"]
+		var sp_key: String = sp_pool[(band_idx / 4) % sp_pool.size()]
+		if not is_near_water(x2, -d2, 16.0):
+			_spawn_colossal_setpiece_at(parent, sp_key, x2, -d2, b_rideables, rng)
+		clear_zones.append(Vector2(d1 - 36.0, d2 + 44.0))
