@@ -74,6 +74,12 @@ vec3 compute_meadow_color(vec3 wpos, vec3 wnorm, float bt) {
 	vec3 col = mix(c_deep, c_mid, smoothstep(0.16, 0.76, sun_facing));
 	col = mix(col, c_crest, smoothstep(0.34, 0.92, macro * 0.52 + sun_facing * 0.48));
 
+	// Occasional warm sunlit yellow-green / golden-lime meadow patches (only on green meadows, not snowy alpine!)
+	float is_meadow = smoothstep(0.12, 0.35, c_mid.g - c_mid.b);
+	float p_n = sin(wpos.x * 0.031 + wpos.z * 0.023 + 0.7) * cos(wpos.x * 0.019 - wpos.z * 0.027 - 0.5) * 0.5 + 0.5;
+	float yellow_patch = smoothstep(0.64, 0.88, p_n) * is_meadow;
+	col = mix(col, vec3(0.70, 0.84, 0.22), yellow_patch * 0.50);
+
 	float wband = wind_band_wave(wpos.xz, TIME);
 	col = mix(col, c_wind, wband * 0.34);
 	return col;
@@ -203,30 +209,42 @@ void compute_journey_sand(vec3 wpos, vec3 wnorm, vec3 view_world, float cam_dist
 	float rim = pow(1.0 - ndv, 2.5) * smoothstep(0.32, 0.86, wrap_lit);
 	sand = mix(sand, vec3(0.98, 0.74, 0.38), rim * 0.38);
 
-	// Delicate shimmering view-dependent reflective micro-freckles (clean round silica glints, zero stripes, zero noise!)
+	// Unmistakably visible, sparkling Journey view-dependent reflective silica freckles (ZERO wavy lines!)
 	vec3 h_vec = normalize(sun_dir + view_world);
-	float glint_fade = smoothstep(145.0, 10.0, cam_dist) * smoothstep(0.26, 0.78, wrap_lit);
+	float glint_fade = smoothstep(165.0, 8.0, cam_dist) * smoothstep(0.20, 0.72, wrap_lit);
 	float sparkle = 0.0;
 	if (glint_fade > 0.01) {
-		vec2 p1 = wpos.xz * 4.8;
+		// Layer 1: crisp medium sunlit silica freckles
+		vec2 p1 = wpos.xz * 2.35;
 		vec3 r1 = hash32(floor(p1));
 		vec2 lf1 = fract(p1) - (0.20 + 0.60 * r1.xy);
-		float dot1 = smoothstep(0.14, 0.02, length(lf1));
-		vec3 fn1 = normalize(wn + (r1 - 0.5) * 0.78);
-		float s1 = pow(max(dot(fn1, h_vec), 0.0), 44.0) * dot1 * step(0.26, r1.z);
+		float dot1 = smoothstep(0.18, 0.03, length(lf1));
+		vec3 fn1 = normalize(wn + (r1 - 0.5) * 0.65);
+		float tw1 = 0.65 + 0.35 * sin(TIME * 3.2 + r1.x * 24.0 + r1.y * 17.0);
+		float s1 = pow(max(dot(fn1, h_vec), 0.0), 14.0) * dot1 * step(0.42, r1.z) * tw1;
 
-		vec2 p2 = wpos.xz * 2.7 + vec2(17.3, -9.1);
+		// Layer 2: larger bright golden-white diamond glints scattered sparsely
+		vec2 p2 = wpos.xz * 1.35 + vec2(17.3, -9.1);
 		vec3 r2 = hash32(floor(p2));
-		vec2 lf2 = fract(p2) - (0.20 + 0.60 * r2.xy);
-		float dot2 = smoothstep(0.12, 0.02, length(lf2));
-		vec3 fn2 = normalize(wn + (r2 - 0.5) * 0.70);
-		float s2 = pow(max(dot(fn2, h_vec), 0.0), 36.0) * dot2 * step(0.34, r2.x);
+		vec2 lf2 = fract(p2) - (0.22 + 0.56 * r2.xy);
+		float dot2 = smoothstep(0.14, 0.02, length(lf2));
+		vec3 fn2 = normalize(wn + (r2 - 0.5) * 0.55);
+		float tw2 = 0.60 + 0.40 * sin(TIME * 2.6 + r2.z * 31.0);
+		float s2 = pow(max(dot(fn2, h_vec), 0.0), 12.0) * dot2 * step(0.55, r2.x) * tw2;
 
-		sparkle = clamp((s1 * 1.85 + s2 * 1.30) * glint_fade, 0.0, 1.45);
+		// Layer 3: fine foreground micro-freckles
+		vec2 p3 = wpos.xz * 4.2 + vec2(-11.4, 23.7);
+		vec3 r3 = hash32(floor(p3));
+		vec2 lf3 = fract(p3) - (0.22 + 0.56 * r3.xy);
+		float dot3 = smoothstep(0.22, 0.04, length(lf3));
+		vec3 fn3 = normalize(wn + (r3 - 0.5) * 0.72);
+		float s3 = pow(max(dot(fn3, h_vec), 0.0), 18.0) * dot3 * step(0.48, r3.y);
+
+		sparkle = clamp((s1 * 1.55 + s2 * 1.85 + s3 * 1.15) * glint_fade, 0.0, 2.2);
 	}
 
 	out_albedo = sand;
-	out_emission = vec3(1.0, 0.91, 0.62) * sparkle * 1.25;
+	out_emission = vec3(1.0, 0.95, 0.74) * sparkle * 1.95;
 }
 
 void vertex() {

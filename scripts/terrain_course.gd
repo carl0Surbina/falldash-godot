@@ -21,7 +21,7 @@ const FAR_CELLS_Z: int = 8
 const FAR_POOL_CHUNKS: int = 14
 
 const BAND_LEN: float = 240.0
-const ZONE_LEN: float = 1800.0
+const ZONE_LEN: float = 3800.0
 const RIVER_SPACING: float = 680.0
 const RIVER_FIRST_D: float = 340.0
 const RIVER_HALF_SPAN_X: float = 88.0
@@ -97,6 +97,11 @@ var coins: Array[Dictionary] = []
 var dash_pickups: Array[Dictionary] = []
 var _dash_item_mesh: Mesh
 var _dash_item_mat: StandardMaterial3D
+var _glb_cactus_meshes: Array[Mesh] = []
+var _glb_ice_crystal_mesh: Mesh
+var _glb_umbrella_scene: PackedScene
+var _wet_droplet_normal_tex: ImageTexture
+var _flying_beachballs: Array[Dictionary] = []
 
 var _bands_root: Node3D
 var _tree_scenes: Array[PackedScene] = []
@@ -150,12 +155,13 @@ func _build_grass_cluster_mesh() -> ArrayMesh:
 	var indices := PackedInt32Array()
 
 	# (origin_xz, base_width, height, yaw, outward_arch)
+	# v0.11.2: 110% longer lush sweeping meadow grass blades (2.1x height!)
 	var blades: Array = [
-		[Vector3(-0.36, 0.0, -0.18), 0.28, 0.64, 0.35, 0.32],
-		[Vector3( 0.30, 0.0, -0.24), 0.27, 0.72, 1.62, 0.36],
-		[Vector3( 0.02, 0.0,  0.04), 0.30, 0.76, 2.85, 0.30],
-		[Vector3(-0.26, 0.0,  0.32), 0.27, 0.60, 4.10, 0.34],
-		[Vector3( 0.34, 0.0,  0.22), 0.27, 0.68, 5.38, 0.35],
+		[Vector3(-0.36, 0.0, -0.18), 0.30, 1.34, 0.35, 0.56],
+		[Vector3( 0.30, 0.0, -0.24), 0.29, 1.52, 1.62, 0.64],
+		[Vector3( 0.02, 0.0,  0.04), 0.32, 1.60, 2.85, 0.52],
+		[Vector3(-0.26, 0.0,  0.32), 0.29, 1.26, 4.10, 0.58],
+		[Vector3( 0.34, 0.0,  0.22), 0.29, 1.44, 5.38, 0.60],
 	]
 
 	for b in blades:
@@ -373,9 +379,14 @@ func _brighten_glb_material(src: Material, lift: float) -> Material:
 	# no metallic darkening, soft roughness, gentle emission lift from its own albedo.
 	if src is BaseMaterial3D:
 		var m := (src as BaseMaterial3D).duplicate() as BaseMaterial3D
-		m.metallic = 0.0
-		m.metallic_specular = 0.25
-		m.roughness = maxf(m.roughness, 0.72)
+		m.metallic = 0.06
+		m.metallic_specular = 0.82
+		m.roughness = clampf(m.roughness * 0.42, 0.14, 0.26)
+		m.clearcoat_enabled = true
+		m.clearcoat = 0.88
+		m.clearcoat_roughness = 0.09
+		m.rim_enabled = true
+		m.rim = 0.30
 		if lift > 0.0:
 			m.emission_enabled = true
 			if src.resource_name.begins_with("Rocks"):
@@ -424,6 +435,86 @@ func _load_glb_mesh_tinted(path: String, tint: Color, lift: float) -> Mesh:
 			m.surface_set_material(s, bm)
 	return m
 
+func _get_wet_droplet_normal_tex() -> ImageTexture:
+	if _wet_droplet_normal_tex != null:
+		return _wet_droplet_normal_tex
+	# Procedural 128x128 tileable cold-drink-commercial water condensation droplet normal map (zero shader cost!)
+	var sz: int = 128
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGB8)
+	img.fill(Color(0.5, 0.5, 1.0))
+	var drng := RandomNumberGenerator.new()
+	drng.seed = 200707
+	var beads: Array = []
+	for _b in range(38):
+		beads.append(Vector3(drng.randf_range(0.0, float(sz)), drng.randf_range(0.0, float(sz)), drng.randf_range(3.0, 7.5)))
+	for y in range(sz):
+		for x in range(sz):
+			var nx: float = 0.0
+			var ny: float = 0.0
+			for bd in beads:
+				var dx: float = fmod(float(x) - bd.x + float(sz) * 1.5, float(sz)) - float(sz) * 0.5
+				var dy: float = fmod(float(y) - bd.y + float(sz) * 1.5, float(sz)) - float(sz) * 0.5
+				var r: float = bd.z
+				var d2: float = dx * dx + dy * dy
+				if d2 < r * r:
+					var f: float = 1.0 - sqrt(d2) / r
+					nx += (dx / r) * f * 1.65
+					ny += (dy / r) * f * 1.65
+			var nv := Vector3(nx, ny, 1.0).normalized()
+			img.set_pixel(x, y, Color(nv.x * 0.5 + 0.5, nv.y * 0.5 + 0.5, nv.z * 0.5 + 0.5))
+	_wet_droplet_normal_tex = ImageTexture.create_from_image(img)
+	return _wet_droplet_normal_tex
+
+func _smooth_mesh_normals(src_mesh: Mesh) -> ArrayMesh:
+	# Average vertex normals across shared quantized positions to eliminate harsh low-poly faceting!
+	var out := ArrayMesh.new()
+	for s in range(src_mesh.get_surface_count()):
+		var arr: Array = src_mesh.surface_get_arrays(s)
+		if arr.is_empty() or arr[Mesh.ARRAY_VERTEX] == null:
+			continue
+		var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var norms: PackedVector3Array = arr[Mesh.ARRAY_NORMAL] if arr[Mesh.ARRAY_NORMAL] != null else PackedVector3Array()
+		if norms.size() == verts.size() and verts.size() > 0:
+			var acc: Dictionary = {}
+			for i in range(verts.size()):
+				var v: Vector3 = verts[i]
+				var key := Vector3i(int(round(v.x * 100.0)), int(round(v.y * 100.0)), int(round(v.z * 100.0)))
+				if acc.has(key):
+					acc[key] = (acc[key] as Vector3) + norms[i]
+				else:
+					acc[key] = norms[i]
+			var smooth_n := PackedVector3Array()
+			smooth_n.resize(verts.size())
+			for i in range(verts.size()):
+				var v: Vector3 = verts[i]
+				var key := Vector3i(int(round(v.x * 100.0)), int(round(v.y * 100.0)), int(round(v.z * 100.0)))
+				var sn: Vector3 = (acc[key] as Vector3)
+				smooth_n[i] = sn.normalized() if sn.length_squared() > 0.0001 else norms[i]
+			arr[Mesh.ARRAY_NORMAL] = smooth_n
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		var mat := src_mesh.surface_get_material(s)
+		if mat != null:
+			out.surface_set_material(out.get_surface_count() - 1, mat)
+	return out
+
+func _apply_wet_gloss_material(bm: BaseMaterial3D, add_beads: bool = true) -> void:
+	# High-gloss wet "cold drink commercial" Frutiger Aero sheen + sparkling condensation beads!
+	bm.metallic = minf(bm.metallic, 0.16)
+	bm.metallic_specular = 0.92
+	bm.roughness = clampf(bm.roughness * 0.35, 0.09, 0.18)
+	bm.clearcoat_enabled = true
+	bm.clearcoat = 1.0
+	bm.clearcoat_roughness = 0.06
+	bm.rim_enabled = true
+	bm.rim = 0.42
+	bm.rim_tint = 0.32
+	if add_beads and not bm.normal_enabled:
+		bm.normal_enabled = true
+		bm.normal_texture = _get_wet_droplet_normal_tex()
+		bm.normal_scale = 0.38
+		if bm.albedo_texture == null:
+			bm.uv1_scale = Vector3(3.5, 3.5, 3.5)
+
 func _load_glb_setpiece_mesh(path: String) -> Mesh:
 	if not ResourceLoader.exists(path):
 		push_warning("Missing setpiece GLB: %s" % path)
@@ -435,22 +526,19 @@ func _load_glb_setpiece_mesh(path: String) -> Mesh:
 	var mi := _find_mesh_instance(inst)
 	var mesh: Mesh = null
 	if mi != null:
-		mesh = mi.mesh.duplicate() as Mesh
+		mesh = _smooth_mesh_normals(mi.mesh)
 		for s in range(mesh.get_surface_count()):
 			var src_m: Material = mi.get_active_material(s)
 			if src_m is BaseMaterial3D:
 				var bm := (src_m as BaseMaterial3D).duplicate() as BaseMaterial3D
-				# Glossy sunlit Frutiger Aero toy/retro plastic clearcoat feel!
-				bm.metallic = minf(bm.metallic, 0.14)
-				bm.metallic_specular = 0.72
-				bm.roughness = clampf(bm.roughness * 0.55, 0.14, 0.34)
+				_apply_wet_gloss_material(bm, true)
 				bm.emission_enabled = true
 				if bm.albedo_texture != null:
 					bm.emission_texture = bm.albedo_texture
 					bm.emission = Color(1.0, 1.0, 1.0)
 				else:
 					bm.emission = bm.albedo_color
-				bm.emission_energy_multiplier = 0.22
+				bm.emission_energy_multiplier = 0.24
 				mesh.surface_set_material(s, bm)
 	inst.free()
 	return mesh
@@ -481,6 +569,15 @@ func _load_glb_props() -> void:
 		var drm := _load_glb_mesh_tinted("res://assets/models/%s.glb" % r, Color(0.88, 0.60, 0.36), 0.24)
 		if drm != null:
 			_glb_desert_rock_meshes.append(drm)
+
+	# Real CC0/CC-BY biome props (v0.11.2): Golden Desert Cacti, Crystal Alpine Ice Crystals & Beach Umbrellas!
+	for ck in ["cactus", "cactus_b"]:
+		var cm := _load_glb_setpiece_mesh("res://assets/models/%s.glb" % ck)
+		if cm != null:
+			_glb_cactus_meshes.append(cm)
+	_glb_ice_crystal_mesh = _load_glb_setpiece_mesh("res://assets/models/ice_crystal.glb")
+	if ResourceLoader.exists("res://assets/models/beach_umbrella.glb"):
+		_glb_umbrella_scene = load("res://assets/models/beach_umbrella.glb") as PackedScene
 
 	# Giant 2000s / Frutiger Aero interactive set-pieces (real CC-BY GLB models, see CREDITS.md)
 	for sp_key in ["duck", "beachball", "surfboard", "crt", "boombox"]:
@@ -1486,14 +1583,15 @@ func _spawn_band(band_idx: int, immediate_trees: bool = false) -> void:
 				rmi.position = Vector3(rx, rgy - 0.28, rz)
 				rmi.rotation = Vector3(rng.randf_range(-0.06, 0.06), rng.randf_range(0.0, TAU), rng.randf_range(-0.06, 0.06))
 				rmi.scale = Vector3(rsc * 1.12, rsc * 0.92, rsc * 1.05)
-				rmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+				rmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				root.add_child(rmi)
+				# Honest full-height solid collision matching stylized_rock AABB (3.78 x 2.48 x 3.60)!
 				b_rideables.append({
 					"x": rx, "z": rz,
-					"top_y": rgy + rsc * 0.88,
-					"radius": rsc * 1.20,
-					"launch_vy": 11.5,
-					"launch_boost": 5.0,
+					"top_y": rgy + rsc * 2.25,
+					"radius": rsc * 1.90,
+					"launch_vy": 13.0,
+					"launch_boost": 4.0,
 					"kind": "rock",
 				})
 		d += rng.randf_range(28.0, 44.0)
@@ -1503,9 +1601,14 @@ func _spawn_band(band_idx: int, immediate_trees: bool = false) -> void:
 
 
 
-	# 2c. Sculpted Curved Palm Trees via MultiMesh (ONLY on sandy riverbanks in Aero Meadow & coastal Tropical Atoll!)
+	# 2c. HUGE Frutiger Aero Palm Trees + Biome-Specific Real .glb Props (Desert Cacti, Alpine Ice Crystals, Beach Umbrellas!)
 	if zone_b == 0 or zone_b == 1:
 		_spawn_palms_band(root, d_start, d_end, zone_b, b_lagoons, rng)
+		_spawn_beach_umbrellas_band(root, d_start, d_end, b_lagoons, rng)
+	elif is_desert_band:
+		_spawn_desert_cacti_band(root, d_start, d_end, b_trunks, clear_zones, rng)
+	elif zone_b == 3:
+		_spawn_alpine_crystals_band(root, d_start, d_end, b_trunks, clear_zones, rng)
 
 	# 2d. Multi-Petal Wildflowers, Coastal Ferns & Rare Sunlit Sunflowers (0 in Crystal Alpine & Golden Desert!)
 	if zone_b != 3 and not is_desert_band:
@@ -1514,8 +1617,8 @@ func _spawn_band(band_idx: int, immediate_trees: bool = false) -> void:
 	if zone_b == 0:
 		_spawn_sunflowers_band(root, d_start, d_end, rng)
 
-	# 3. Boost rings (1-2 per band)
-	var rd: float = maxf(110.0, d_start + 55.0)
+	# 3. Boost rings (OCCASIONAL rare highlight: only 1 every ~960m!)
+	var rd: float = maxf(110.0, d_start + 120.0) if (band_idx % 4 == 1) else (d_end + 10.0)
 	while rd < d_end - 40.0:
 		var rcx: float = center_x(rd) + rng.randf_range(-9.0, 9.0)
 		var rcz: float = -rd
@@ -1712,25 +1815,81 @@ func check_tree_trunk_hit(pos: Vector3) -> Dictionary:
 	return {"hit": false}
 
 func check_boulder_crash(pos: Vector3, vel_y: float) -> Dictionary:
-	# Slamming head-on into steep solid rock / giant set-piece fronts triggers Bubble-POP crash!
-	# Grazing/landing cleanly onto tops, ramps, beach balls & bounce domes glides/bounces instead!
+	# Honest full-height solid collisions on EVERY rock, Duck, Boombox & CRT!
+	# Only landing cleanly from above onto the top deck bounces/glides; side/front/low hits ALWAYS pop!
 	for r in rideables:
-		if bool(r.get("is_ramp", false)) or bool(r.get("is_dome", false)) or bool(r.get("is_bouncy", false)):
+		if bool(r.get("is_ramp", false)) or bool(r.get("is_dome", false)) or bool(r.get("is_beachball", false)):
 			continue
 		var dz: float = pos.z - float(r["z"])
-		var rad: float = float(r["radius"]) * 0.84
-		if absf(dz) > rad + 1.4:
+		var rad: float = float(r["radius"]) * 0.90
+		if absf(dz) > rad + 1.2:
 			continue
 		var dx: float = pos.x - float(r["x"])
-		if dx * dx + dz * dz < (rad + 0.65) * (rad + 0.65):
+		if dx * dx + dz * dz < (rad + 0.80) * (rad + 0.80):
 			var ty: float = float(r["top_y"])
-			# Bubble-Glide Advantage: generous top clearance so skimming/landing on top always glides/bounces!
-			if pos.y >= ty - 1.05:
+			# Only pass over if genuinely above top deck (or descending onto the upper top rim)
+			if pos.y >= ty - 0.35:
 				continue
-			if vel_y <= -1.0 and pos.y >= ty - 1.45:
+			if vel_y <= -2.0 and pos.y >= ty - 0.85:
 				continue
 			return {"hit": true, "x": float(r["x"]), "z": float(r["z"]), "radius": rad, "kind": str(r.get("kind", "rock"))}
 	return {"hit": false}
+
+func check_and_punt_beachball(pos: Vector3, player_vel: Vector3) -> Dictionary:
+	# Colliding with a Giant Inflatable Beach Ball from ANY angle launches it flying & spinning across the sky!
+	for r in rideables:
+		if not bool(r.get("is_beachball", false)) or bool(r.get("punted", false)):
+			continue
+		var node := r.get("node", null) as Node3D
+		if not is_instance_valid(node):
+			continue
+		var bcenter: Vector3 = node.global_position
+		var brad: float = float(r["radius"])
+		var delta: Vector3 = pos + Vector3(0.0, 0.9, 0.0) - bcenter
+		if delta.length() < brad + 1.6:
+			r["punted"] = true
+			var p_spd: float = maxf(28.0, Vector2(player_vel.x, player_vel.z).length())
+			var side_kick: float = clampf((bcenter.x - pos.x) * 2.8 + randf_range(-6.0, 6.0), -22.0, 22.0)
+			var launch_v := Vector3(side_kick, 26.0 + p_spd * 0.36, -maxf(52.0, p_spd * 1.65))
+			var spin_v := Vector3(randf_range(3.5, 6.5), randf_range(-5.5, 5.5), randf_range(-6.0, 6.0))
+			_flying_beachballs.append({
+				"node": node,
+				"vel": launch_v,
+				"spin": spin_v,
+				"radius": brad,
+				"age": 0.0,
+			})
+			return {"hit": true, "pos": bcenter, "vel": launch_v}
+	return {"hit": false}
+
+func update_flying_beachballs(dt: float) -> void:
+	if _flying_beachballs.is_empty():
+		return
+	var kept: Array[Dictionary] = []
+	for fb in _flying_beachballs:
+		var node := fb["node"] as Node3D
+		if not is_instance_valid(node):
+			continue
+		var age: float = float(fb["age"]) + dt
+		if age > 7.5:
+			continue
+		fb["age"] = age
+		var v: Vector3 = fb["vel"] as Vector3
+		var sp: Vector3 = fb["spin"] as Vector3
+		v.y -= 26.0 * dt
+		var np: Vector3 = node.global_position + v * dt
+		var gy: float = height_at(np.x, np.z) + float(fb["radius"]) * 0.72
+		if np.y < gy:
+			np.y = gy
+			v.y = absf(v.y) * 0.76
+			v.z *= 0.92
+			sp *= 0.94
+		node.global_position = np
+		node.rotation += sp * dt
+		fb["vel"] = v
+		fb["spin"] = sp
+		kept.append(fb)
+	_flying_beachballs = kept
 
 func get_rideable_surface(x: float, y: float, z: float) -> Dictionary:
 	for r in rideables:
@@ -1947,7 +2106,7 @@ func _spawn_palms_band(parent: Node3D, d_start: float, d_end: float, zone_b: int
 				var pz2: float = -pd0 + rng.randf_range(-8.0, 8.0)
 				var py2: float = height_at(px2, pz2)
 				if not is_in_water(px2, py2, pz2) and normal_at(px2, pz2).y >= 0.74:
-					var sc2: float = rng.randf_range(1.50, 2.10)
+					var sc2: float = rng.randf_range(3.40, 4.60)
 					var yaw2: float = rng.randf_range(0.0, TAU)
 					xforms.append(Transform3D(Basis(Vector3.UP, yaw2).scaled(Vector3.ONE * sc2), Vector3(px2, py2 - 0.18, pz2)))
 			pd0 += 30.0
@@ -2669,33 +2828,34 @@ func _spawn_colossal_setpiece_at(parent: Node3D, sp_key: String, sx: float, sz: 
 				"is_ramp": true,
 			})
 		"beachball":
-			# Colossal ~24m diameter half-buried glossy bouncy beach ball!
-			smi.position = Vector3(sx, sy + 2.8, sz)
+			# Colossal ~15m glossy inflatable beach ball (punts flying into the sky on ANY hit!)
+			smi.position = Vector3(sx, sy + 6.4, sz)
 			smi.rotation = Vector3(deg_to_rad(14.0), rng.randf_range(0.0, TAU), deg_to_rad(-10.0))
-			smi.scale = Vector3.ONE * 14.2
+			smi.scale = Vector3.ONE * 30.0
 			b_rideables.append({
 				"x": sx, "z": sz,
-				"top_y": sy + 13.4,
-				"radius": 11.6,
-				"launch_vy": 29.5,
-				"launch_boost": 14.0,
+				"top_y": sy + 14.0,
+				"radius": 7.6,
+				"launch_vy": 18.0,
+				"launch_boost": 6.0,
 				"kind": "setpiece_beachball",
-				"is_bouncy": true,
+				"is_beachball": true,
+				"punted": false,
 				"node": smi,
 			})
 		"duck":
-			# Colossal ~22m glossy yellow rubber ducky half-embedded in the hill/dune!
-			smi.position = Vector3(sx, sy - 5.2, sz)
+			# Colossal ~26m glossy yellow rubber ducky (HONEST SOLID collision on front/sides, rideable top!)
+			smi.position = Vector3(sx, sy - 4.6, sz)
 			smi.rotation = Vector3(deg_to_rad(-10.0), rng.randf_range(-0.35, 0.35) + PI * 0.35, deg_to_rad(10.0))
 			smi.scale = Vector3.ONE * 5.0
 			b_rideables.append({
 				"x": sx, "z": sz,
-				"top_y": sy + 12.2,
-				"radius": 10.5,
-				"launch_vy": 26.5,
-				"launch_boost": 12.8,
+				"top_y": sy + 14.5,
+				"radius": 9.8,
+				"launch_vy": 24.0,
+				"launch_boost": 9.0,
 				"kind": "setpiece_duck",
-				"is_bouncy": true,
+				"is_bouncy": false,
 				"node": smi,
 			})
 		"crt":
@@ -2769,7 +2929,8 @@ func _spawn_flow_sequence(parent: Node3D, band_idx: int, d_start: float, d_end: 
 		if d2 < d_end - 22.0:
 			var x1: float = center_x(d1) + lane_shift
 			var x2: float = center_x(d2) + lane_shift * 0.85
-			if not is_near_water(x1, -d1, 14.0):
+			# Occasional blue aqua-glass ramp highlight (rare, ~75% fewer!)
+			if (band_idx % 8 == 0) and not is_near_water(x1, -d1, 14.0):
 				_spawn_glass_ramp_at(parent, x1, -d1, 0.6, b_rideables)
 			if not is_near_water(x2, -d2, 14.0):
 				_spawn_aero_dome_at(parent, x2, -d2, 1.35, b_rideables)
@@ -2787,7 +2948,7 @@ func _spawn_flow_sequence(parent: Node3D, band_idx: int, d_start: float, d_end: 
 				if not is_desert_band and not _glb_palm_meshes.is_empty():
 					var x_pl: float = center_x(d2 + 24.0) - 18.0
 					if not is_near_water(x_pl, -(d2 + 24.0), 14.0):
-						_spawn_giant_arching_palm_at(parent, x_pl, -(d2 + 24.0), deg_to_rad(-10.0), 5.2, b_rideables, rng)
+						_spawn_giant_arching_palm_at(parent, x_pl, -(d2 + 24.0), deg_to_rad(-10.0), 8.2, b_rideables, rng)
 	elif seq_type == 1:
 		# SEQUENCE 2: Colossal 36m Surfboard Sky-Vault!
 		var d1: float = maxf(76.0, d_start + 82.0)
@@ -2811,12 +2972,11 @@ func _spawn_flow_sequence(parent: Node3D, band_idx: int, d_start: float, d_end: 
 		var x3: float = center_x(d3) + 2.0
 		if not is_desert_band and not _glb_palm_meshes.is_empty():
 			if not is_near_water(x1, -d1, 14.0):
-				_spawn_giant_arching_palm_at(parent, x1, -d1, deg_to_rad(8.0), 4.6, b_rideables, rng)
+				_spawn_giant_arching_palm_at(parent, x1, -d1, deg_to_rad(8.0), 7.8, b_rideables, rng)
 			if not is_near_water(x2, -d2, 14.0):
-				_spawn_giant_arching_palm_at(parent, x2, -d2, deg_to_rad(-6.0), 5.0, b_rideables, rng)
+				_spawn_giant_arching_palm_at(parent, x2, -d2, deg_to_rad(-6.0), 8.6, b_rideables, rng)
 		else:
-			# In Golden Desert, use colossal tilted surfboard + oasis glass ramp!
-			_spawn_glass_ramp_at(parent, x1, -d1, 0.8, b_rideables)
+			# In Golden Desert, use colossal tilted surfboard!
 			_spawn_colossal_setpiece_at(parent, "surfboard", x2, -d2, b_rideables, rng)
 		if d3 < d_end - 18.0 and not is_near_water(x3, -d3, 14.0):
 			_spawn_aero_dome_at(parent, x3, -d3, 1.35, b_rideables)
@@ -2832,10 +2992,96 @@ func _spawn_flow_sequence(parent: Node3D, band_idx: int, d_start: float, d_end: 
 		var d2: float = d1 + 82.0
 		var x1: float = center_x(d1) + lane_shift * 0.7
 		var x2: float = center_x(d2) + lane_shift * 0.7
-		if not is_near_water(x1, -d1, 14.0):
-			_spawn_glass_ramp_at(parent, x1, -d1, 0.5, b_rideables)
+		# Natural hill crest launch into the colossal landmark (no extra blue ramp spam!)
 		var sp_pool: Array[String] = ["beachball", "duck", "boombox", "crt"]
 		var sp_key: String = sp_pool[(band_idx / 4) % sp_pool.size()]
 		if not is_near_water(x2, -d2, 16.0):
 			_spawn_colossal_setpiece_at(parent, sp_key, x2, -d2, b_rideables, rng)
 		clear_zones.append(Vector2(d1 - 36.0, d2 + 44.0))
+
+func _spawn_desert_cacti_band(parent: Node3D, d_start: float, d_end: float, b_trunks: Array[Dictionary], clear_zones: Array[Vector2], rng: RandomNumberGenerator) -> void:
+	if _glb_cactus_meshes.is_empty():
+		return
+	var cd: float = maxf(54.0, d_start + 16.0)
+	while cd < d_end - 14.0:
+		var in_corr: bool = false
+		for cz in clear_zones:
+			if cd >= cz.x and cd <= cz.y:
+				in_corr = true
+				break
+		var cx: float = center_x(cd)
+		for side in [-1.0, 1.0]:
+			var off: float = side * (rng.randf_range(24.0, 44.0) if in_corr else rng.randf_range(10.0, 38.0))
+			var px: float = cx + off
+			var pz: float = -cd + rng.randf_range(-8.0, 8.0)
+			if normal_at(px, pz).y < 0.72:
+				continue
+			var py: float = height_at(px, pz)
+			var ci: int = rng.randi() % _glb_cactus_meshes.size()
+			var cmi := MeshInstance3D.new()
+			cmi.mesh = _glb_cactus_meshes[ci]
+			cmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			cmi.visibility_range_end = 400.0
+			# cactus.glb size ~1.6m -> scale 4.8..6.4; cactus_b.glb size ~20.4m -> scale 0.45..0.62
+			var sc: float = rng.randf_range(4.8, 6.4) if ci == 0 else rng.randf_range(0.46, 0.64)
+			var y_off: float = 3.2 if ci == 0 else -0.25
+			cmi.position = Vector3(px, py + y_off, pz)
+			cmi.rotation = Vector3(0.0, rng.randf_range(0.0, TAU), 0.0)
+			cmi.scale = Vector3.ONE * sc
+			parent.add_child(cmi)
+			# Honest solid collision so hitting a desert cactus pops the bubble!
+			b_trunks.append({
+				"x": px, "z": pz,
+				"base_y": py - 0.5,
+				"top_y": py + (sc * 1.45 if ci == 0 else sc * 18.0),
+				"radius": 2.35,
+				"kind": "cactus",
+			})
+		cd += rng.randf_range(28.0, 42.0)
+
+func _spawn_alpine_crystals_band(parent: Node3D, d_start: float, d_end: float, b_trunks: Array[Dictionary], clear_zones: Array[Vector2], rng: RandomNumberGenerator) -> void:
+	if _glb_ice_crystal_mesh == null:
+		return
+	var cd: float = maxf(54.0, d_start + 18.0)
+	while cd < d_end - 16.0:
+		var cx: float = center_x(cd)
+		var side: float = -1.0 if rng.randf() < 0.5 else 1.0
+		var px: float = cx + side * rng.randf_range(16.0, 38.0)
+		var pz: float = -cd + rng.randf_range(-8.0, 8.0)
+		if not is_near_water(px, pz, 10.0) and normal_at(px, pz).y >= 0.72:
+			var py: float = height_at(px, pz)
+			var sc: float = rng.randf_range(95.0, 145.0)
+			var cmi := MeshInstance3D.new()
+			cmi.mesh = _glb_ice_crystal_mesh
+			cmi.position = Vector3(px, py - 0.3, pz)
+			cmi.rotation = Vector3(rng.randf_range(-0.12, 0.12), rng.randf_range(0.0, TAU), rng.randf_range(-0.12, 0.12))
+			cmi.scale = Vector3.ONE * sc
+			cmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			cmi.visibility_range_end = 420.0
+			parent.add_child(cmi)
+			b_trunks.append({
+				"x": px, "z": pz,
+				"base_y": py - 0.5,
+				"top_y": py + sc * 0.082,
+				"radius": 2.9,
+				"kind": "ice_crystal",
+			})
+		cd += rng.randf_range(34.0, 52.0)
+
+func _spawn_beach_umbrellas_band(parent: Node3D, d_start: float, d_end: float, lagoons: Array[Dictionary], rng: RandomNumberGenerator) -> void:
+	if _glb_umbrella_scene == null:
+		return
+	for r in lagoons:
+		var z0: float = float(r["z0"])
+		var rcx: float = float(r["cx"])
+		var hw: float = float(r.get("base_hw", 13.5))
+		for side in [-1.0, 1.0]:
+			var ux: float = rcx + side * rng.randf_range(16.0, 32.0)
+			var uz: float = z0 + hw + rng.randf_range(4.0, 8.5)
+			var uy: float = height_at(ux, uz)
+			if not is_in_water(ux, uy, uz):
+				var inst := _glb_umbrella_scene.instantiate()
+				inst.position = Vector3(ux, uy + 1.8, uz)
+				inst.rotation = Vector3(deg_to_rad(rng.randf_range(-8.0, 8.0)), rng.randf_range(0.0, TAU), deg_to_rad(rng.randf_range(-8.0, 8.0)))
+				inst.scale = Vector3.ONE * 6.5
+				parent.add_child(inst)

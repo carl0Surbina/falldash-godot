@@ -37,3 +37,14 @@ No butterfly model came with these packs.
 | setpiece_surfboard.glb | Surfboard (1,280 tris) | Poly by Google | https://poly.pizza/m/dkwqsVsI2R0 | CC-BY 3.0 — "Surfboard" by Poly by Google |
 | setpiece_crt.glb | CRT Monitor | Jarlan Perez | https://poly.pizza/m/8jVB0zIXKCv | CC-BY 3.0 — "CRT Monitor" by Jarlan Perez |
 | setpiece_boombox.glb | Boombox (1,168 tris) | Poly by Google | https://poly.pizza/m/4hZk7Fg8KiP | CC-BY 3.0 — "Boombox" by Poly by Google |
+
+
+## Biome Props (v0.11.2)
+
+| File | Model | Author | Source | License |
+| --- | --- | --- | --- | --- |
+| cactus.glb | Cactus | Poly by Google | https://poly.pizza/m/9UCcl_W0Xq3 | CC-BY 3.0 — "Cactus" by Poly by Google |
+| cactus_b.glb | Cactus (Saguaro) | Poly by Google | https://poly.pizza/m/1_3Ur2-LAs8 | CC-BY 3.0 — "Cactus" by Poly by Google |
+| snow_pine.glb | Pine Trees | Quaternius | https://poly.pizza/m/oYtDty0fR6 | CC0 1.0 Public Domain |
+| ice_crystal.glb | Crystal | iPoly3D | https://poly.pizza/m/WzWPKHFMkL | CC-BY 3.0 — "Crystal" by iPoly3D |
+| beach_umbrella.glb | Red/White Beach Umbrella | S. Paul Michael | https://poly.pizza/m/2li3sdSkmCI | CC-BY 3.0 — "Red/White Beach Umbrella" by S. Paul Michael |

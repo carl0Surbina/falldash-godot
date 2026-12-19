@@ -131,6 +131,7 @@ var _gameover_sub_lbl: Label
 var _tutorial_panel: TutorialPanel
 var _joystick: BubbleFishJoystick
 var _dash_item_btn: DashItemBubbleButton
+var _drop_btn: DropOrbButton
 var _tilt_panel: PanelContainer
 
 const FISH_LIST := [
@@ -1202,6 +1203,10 @@ func _update_joystick_visibility() -> void:
 		_joystick.visible = show
 		if not show:
 			_joystick.reset_stick()
+	if _drop_btn:
+		_drop_btn.visible = hud_on
+		if not hud_on:
+			_drop_btn.reset_hold()
 	if _dash_item_btn:
 		_dash_item_btn.visible = hud_on
 
@@ -1211,7 +1216,7 @@ func set_dash_item_count(cnt: int) -> void:
 
 
 func _build_joystick() -> void:
-	# Bottom-right translucent water-bubble joystick (comfortable right-thumb placement!)
+	# Raised right-side SIDEWAYS-ONLY frosted aqua-glass capsule slider (natural right-thumb ergonomics!)
 	_joystick = BubbleFishJoystick.new()
 	_joystick.name = "BubbleFishJoystick"
 	_joystick.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
@@ -1219,17 +1224,30 @@ func _build_joystick() -> void:
 	_joystick.anchor_right = 1.0
 	_joystick.anchor_top = 1.0
 	_joystick.anchor_bottom = 1.0
-	_joystick.offset_left = -204.0
+	_joystick.offset_left = -228.0
 	_joystick.offset_right = -14.0
-	_joystick.offset_top = -204.0
-	_joystick.offset_bottom = -14.0
+	_joystick.offset_top = -276.0
+	_joystick.offset_bottom = -164.0
 	_joystick.visible = false
-	# Up-flick only triggers timed Ramp-Lip Mini-Boost (never free anytime dash!)
-	_joystick.dash_flicked.connect(func() -> void: lip_boost_pressed = true)
 	add_child(_joystick)
 	_refresh_joystick_fish()
 
-	# Symmetrical bottom-left glossy Frutiger Aero Rare-Item Dash bubble button (visible in both Joystick & Tilt modes!)
+	# Bottom-left bespoke glossy Frutiger Aero aqua-glass DROP orb button (always visible in gameplay!)
+	_drop_btn = DropOrbButton.new()
+	_drop_btn.name = "DropOrbButton"
+	_drop_btn.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	_drop_btn.anchor_left = 0.0
+	_drop_btn.anchor_right = 0.0
+	_drop_btn.anchor_top = 1.0
+	_drop_btn.anchor_bottom = 1.0
+	_drop_btn.offset_left = 20.0
+	_drop_btn.offset_right = 144.0
+	_drop_btn.offset_top = -170.0
+	_drop_btn.offset_bottom = -46.0
+	_drop_btn.visible = false
+	add_child(_drop_btn)
+
+	# Stacked cleanly ABOVE Drop: bespoke glossy Frutiger Aero Rare-Item Hydro-DASH orb button!
 	_dash_item_btn = DashItemBubbleButton.new()
 	_dash_item_btn.name = "DashItemBubbleButton"
 	_dash_item_btn.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
@@ -1237,10 +1255,10 @@ func _build_joystick() -> void:
 	_dash_item_btn.anchor_right = 0.0
 	_dash_item_btn.anchor_top = 1.0
 	_dash_item_btn.anchor_bottom = 1.0
-	_dash_item_btn.offset_left = 22.0
-	_dash_item_btn.offset_right = 142.0
-	_dash_item_btn.offset_top = -170.0
-	_dash_item_btn.offset_bottom = -50.0
+	_dash_item_btn.offset_left = 28.0
+	_dash_item_btn.offset_right = 136.0
+	_dash_item_btn.offset_top = -296.0
+	_dash_item_btn.offset_bottom = -188.0
 	_dash_item_btn.visible = false
 	_dash_item_btn.item_triggered.connect(func() -> void:
 		dash_pressed = true
@@ -1651,7 +1669,7 @@ func _process(delta: float) -> void:
 		# Bubble-Fish joystick is the single control when tilt is OFF
 		_keyboard_steer_active = false
 		steer_value = lerpf(steer_value, _joystick.steer, minf(1.0, delta * 16.0))
-		drop_held = _joystick.dive_held or kb_drop_pre
+		drop_held = (_drop_btn != null and _drop_btn.is_held) or kb_drop_pre
 	else:
 		# Touch Drag mode decays gently to 0 when finger isn't dragging
 		if _touch_active_idx == -1:
@@ -1659,7 +1677,7 @@ func _process(delta: float) -> void:
 
 	var kb_drop: bool = Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_DOWN) or Input.is_key_pressed(KEY_S)
 	if _touch_active_idx == -1 and tilt_enabled:
-		drop_held = kb_drop
+		drop_held = (_drop_btn != null and _drop_btn.is_held) or kb_drop
 
 
 func _input(event: InputEvent) -> void:
@@ -1711,36 +1729,31 @@ func _input(event: InputEvent) -> void:
 					lip_boost_pressed = true
 
 
-## v0.10.1 Bubble-Fish Virtual Joystick (shown only when Tilt Controls is OFF).
-## - Left/right drag steers (-1..+1, small center deadzone)
-## - Down drag (> 0.35 R) holds DIVE while held
-## - Up push (< -0.45 R) triggers DASH once per upward push (edge-triggered)
+## v0.11.2 Raised Right-Side SIDEWAYS-ONLY Frosted Aqua-Glass Capsule Slider
+## - Strictly horizontal left/right strafing only (zero vertical input, zero jump/dive/up-flick!)
+## - Authentic 2000s Wii / Frutiger Aero translucent gel-glass capsule with condensation droplets
 class BubbleFishJoystick extends Control:
-	signal dash_flicked
+	signal dash_flicked # kept for compatibility, never emitted (strictly sideways-only!)
 
-	const RADIUS: float = 75.0       # outer ring ~150 px
-	const KNOB_R: float = 40.0
-	const FISH_SCALE: float = 1.3
-	const STEER_DEADZONE: float = 0.08
-	const DIVE_THRESH: float = 0.35
-	const DASH_THRESH: float = 0.45
+	const TRACK_HALF_X: float = 64.0
+	const KNOB_R: float = 38.0
+	const FISH_SCALE: float = 1.18
+	const STEER_DEADZONE: float = 0.04
 
 	var steer: float = 0.0
 	var dive_held: bool = false
-	var knob: Vector2 = Vector2.ZERO      # current orb offset (px)
+	var knob: Vector2 = Vector2.ZERO
 	var target: Vector2 = Vector2.ZERO
 	var fish_col: Color = Color(1.0, 0.48, 0.10)
 	var fish_dark: bool = false
 	var active_idx: int = -1
 	var mouse_down: bool = false
-	var _dash_armed: bool = true
 	var _facing: float = 1.0
-	var _tilt_ang: float = 0.0
 	var _t: float = 0.0
 
 	func _ready() -> void:
-		custom_minimum_size = Vector2(190.0, 190.0)
-		size = Vector2(190.0, 190.0)
+		custom_minimum_size = Vector2(214.0, 112.0)
+		size = Vector2(214.0, 112.0)
 		mouse_filter = Control.MOUSE_FILTER_STOP
 		set_process(true)
 
@@ -1755,30 +1768,20 @@ class BubbleFishJoystick extends Control:
 		target = Vector2.ZERO
 		steer = 0.0
 		dive_held = false
-		_dash_armed = true
 
 	func _center() -> Vector2:
 		return size * 0.5
 
 	func _apply_point(p: Vector2) -> void:
-		var v: Vector2 = p - _center()
-		var max_d: float = RADIUS - KNOB_R * 0.35
-		if v.length() > max_d:
-			v = v.normalized() * max_d
-		target = v
-		var nx: float = clampf(v.x / (RADIUS * 0.80), -1.0, 1.0)
+		# STRICTLY HORIZONTAL AXIS LOCK (sideways strafing ONLY!)
+		var dx: float = clampf(p.x - _center().x, -TRACK_HALF_X, TRACK_HALF_X)
+		target = Vector2(dx, 0.0)
+		var nx: float = clampf(dx / (TRACK_HALF_X * 0.90), -1.0, 1.0)
 		if absf(nx) < STEER_DEADZONE:
 			steer = 0.0
 		else:
 			steer = signf(nx) * (absf(nx) - STEER_DEADZONE) / (1.0 - STEER_DEADZONE)
-		var ny: float = v.y / RADIUS
-		dive_held = ny > DIVE_THRESH
-		if ny < -DASH_THRESH:
-			if _dash_armed:
-				_dash_armed = false
-				dash_flicked.emit()
-		elif ny > -DASH_THRESH * 0.55:
-			_dash_armed = true
+		dive_held = false
 
 	func _gui_input(event: InputEvent) -> void:
 		if event is InputEventScreenTouch:
@@ -1802,106 +1805,213 @@ class BubbleFishJoystick extends Control:
 					_apply_point(mb.position)
 				else:
 					reset_stick()
-			accept_event()
+				accept_event()
 		elif event is InputEventMouseMotion and mouse_down:
 			_apply_point((event as InputEventMouseMotion).position)
 			accept_event()
 
 	func _process(delta: float) -> void:
 		_t += delta
-		var rate: float = 26.0 if (active_idx != -1 or mouse_down) else 12.0
-		knob = knob.lerp(target, minf(1.0, delta * rate))
-		if target.length() > 4.0:
-			if absf(target.x) > 3.0:
-				_facing = lerpf(_facing, signf(target.x), minf(1.0, delta * 10.0))
-			_tilt_ang = lerpf(_tilt_ang, clampf(target.y / RADIUS, -1.0, 1.0) * 0.45 * signf(_facing if absf(_facing) > 0.1 else 1.0), minf(1.0, delta * 10.0))
-		else:
-			_tilt_ang = lerpf(_tilt_ang, 0.0, minf(1.0, delta * 8.0))
+		var rate: float = 24.0 if (active_idx != -1 or mouse_down) else 14.0
+		knob = knob.lerp(target, clampf(delta * rate, 0.0, 1.0))
+		if absf(knob.x) > 4.0:
+			_facing = 1.0 if knob.x > 0.0 else -1.0
 		queue_redraw()
+
+	func _draw_capsule(c: Vector2, half_w: float, r: float, col: Color) -> void:
+		draw_circle(c - Vector2(half_w, 0.0), r, col)
+		draw_circle(c + Vector2(half_w, 0.0), r, col)
+		draw_rect(Rect2(c.x - half_w, c.y - r, half_w * 2.0, r * 2.0), col, true)
+
+	func _draw_capsule_outline(c: Vector2, half_w: float, r: float, col: Color, width: float) -> void:
+		draw_arc(c - Vector2(half_w, 0.0), r, PI * 0.5, PI * 1.5, 22, col, width, true)
+		draw_arc(c + Vector2(half_w, 0.0), r, -PI * 0.5, PI * 0.5, 22, col, width, true)
+		draw_line(Vector2(c.x - half_w, c.y - r), Vector2(c.x + half_w, c.y - r), col, width, true)
+		draw_line(Vector2(c.x - half_w, c.y + r), Vector2(c.x + half_w, c.y + r), col, width, true)
+
+	func _draw_water_bead(p: Vector2, r: float) -> void:
+		draw_circle(p + Vector2(0.0, r * 0.28), r * 0.95, Color(0.02, 0.24, 0.42, 0.34))
+		draw_circle(p, r, Color(0.76, 0.97, 1.0, 0.55))
+		draw_circle(p + Vector2(-r * 0.32, -r * 0.32), r * 0.34, Color(1.0, 1.0, 1.0, 0.92))
 
 	func _draw() -> void:
 		var c: Vector2 = _center()
-		# Outer crystal water bubble: ultra-translucent fill + prismatic soap rim
-		draw_circle(c, RADIUS, Color(0.70, 0.94, 1.0, 0.13))
-		draw_circle(c, RADIUS - 7.0, Color(0.85, 0.98, 1.0, 0.06))
-		var prism: Array[Color] = [
-			Color(0.55, 0.95, 1.0, 0.80), Color(0.70, 1.0, 0.78, 0.75),
-			Color(1.0, 0.95, 0.70, 0.70), Color(1.0, 0.72, 0.92, 0.70),
-			Color(0.72, 0.78, 1.0, 0.78), Color(0.55, 0.95, 1.0, 0.80)]
-		var segs: int = 72
-		for i in range(segs):
-			var a0: float = TAU * float(i) / float(segs)
-			var a1: float = TAU * float(i + 1) / float(segs) + 0.01
-			var f: float = float(i) / float(segs) * float(prism.size() - 1)
-			var k: int = mini(int(f), prism.size() - 2)
-			var col: Color = prism[k].lerp(prism[k + 1], f - float(k))
-			draw_arc(c, RADIUS - 2.0, a0, a1, 3, col, 3.0, true)
-		draw_arc(c, RADIUS - 6.0, 0.0, TAU, 64, Color(1.0, 1.0, 1.0, 0.30), 1.5, true)
-		# Glassy crescent highlight on the outer bubble
-		draw_arc(c, RADIUS - 11.0, PI * 1.08, PI * 1.46, 16, Color(1.0, 1.0, 1.0, 0.70), 3.5, true)
-		# Subtle directional cues: left/right steer chevrons, up = dash, down = dive
-		var cue := Color(1.0, 1.0, 1.0, 0.55)
-		var cue_dn := Color(0.80, 0.97, 1.0, 0.75) if not dive_held else Color(0.35, 1.0, 0.90, 0.95)
-		_chevron(c + Vector2(-RADIUS + 14.0, 0.0), Vector2(-1, 0), cue)
-		_chevron(c + Vector2(RADIUS - 14.0, 0.0), Vector2(1, 0), cue)
-		_chevron(c + Vector2(0.0, -RADIUS + 14.0), Vector2(0, -1), cue)
-		_chevron(c + Vector2(0.0, RADIUS - 14.0), Vector2(0, 1), cue_dn)
+		var hw: float = 56.0
+		var tr: float = 42.0
+		var held: bool = (active_idx != -1 or mouse_down)
 
-		# v0.10.1b: no inner thumb orb — the fish floats freely inside the single big water bubble,
-		# so the player moves the fish itself. Gentle bob when centered.
-		var centered: float = 1.0 - clampf(knob.length() / 12.0, 0.0, 1.0)
-		var bob: float = sin(_t * 2.2) * (1.2 + 2.2 * centered)
-		var kc: Vector2 = c + knob + Vector2(0.0, bob)
-		# soft water shadow under the fish (no bubble ring)
-		var sh := PackedVector2Array()
-		for i in range(24):
-			var sa: float = TAU * float(i) / 24.0
-			sh.append(kc + Vector2(cos(sa) * 24.0, sin(sa) * 6.0 + 17.0))
-		draw_colored_polygon(sh, Color(0.05, 0.30, 0.50, 0.12))
-		_draw_fish(kc)
-		# a couple of tiny bubbles drifting up beside the fish
-		var bt: float = fmod(_t * 0.45, 1.0)
-		var face_s: float = 1.0 if _facing >= 0.0 else -1.0
-		draw_arc(kc + Vector2(-30.0 * face_s, 6.0 - bt * 26.0), 3.2, 0.0, TAU, 16, Color(1.0, 1.0, 1.0, 0.55 * (1.0 - bt)), 1.4, true)
-		var bt2: float = fmod(bt + 0.5, 1.0)
-		draw_arc(kc + Vector2(-24.0 * face_s, 8.0 - bt2 * 26.0), 2.2, 0.0, TAU, 14, Color(1.0, 1.0, 1.0, 0.50 * (1.0 - bt2)), 1.2, true)
+		# 1. Soft drop shadow + frosted aqua-glass capsule body
+		_draw_capsule(c + Vector2(0.0, 4.0), hw, tr + 2.0, Color(0.01, 0.14, 0.28, 0.28))
+		_draw_capsule(c, hw, tr, Color(0.04, 0.34, 0.58, 0.42 if not held else 0.56))
+		_draw_capsule(c + Vector2(0.0, 4.0), hw - 4.0, tr - 7.0, Color(0.18, 0.78, 0.96, 0.28))
+		# Glossy top glass sheen bar inside capsule
+		_draw_capsule(c + Vector2(0.0, -tr * 0.44), hw - 6.0, tr * 0.30, Color(1.0, 1.0, 1.0, 0.26))
+		# Luminous frosted outer rim + subtle inner bevel
+		_draw_capsule_outline(c, hw, tr, Color(0.92, 0.99, 1.0, 0.88), 2.6)
+		_draw_capsule_outline(c, hw - 1.0, tr - 3.0, Color(0.38, 0.92, 1.0, 0.42), 1.4)
 
-	func _chevron(p: Vector2, dir: Vector2, col: Color) -> void:
-		var side := Vector2(-dir.y, dir.x)
-		var tip: Vector2 = p + dir * 5.0
-		draw_polyline(PackedVector2Array([p - dir * 3.0 + side * 7.0, tip, p - dir * 3.0 - side * 7.0]), col, 3.0, true)
+		# 2. Crisp left/right directional chevrons (unmistakably sideways-only!)
+		for s in [-1.0, 1.0]:
+			var cx_ch: float = c.x + s * (hw + 14.0)
+			var active_side: bool = (s < 0.0 and steer < -0.1) or (s > 0.0 and steer > 0.1)
+			var ch_col: Color = Color(0.88, 1.0, 1.0, 0.96) if active_side else Color(0.82, 0.96, 1.0, 0.56)
+			var pts := PackedVector2Array([
+				Vector2(cx_ch - s * 7.0, c.y - 10.0),
+				Vector2(cx_ch + s * 4.0, c.y),
+				Vector2(cx_ch - s * 7.0, c.y + 10.0),
+			])
+			draw_polyline(pts, ch_col, 3.0, true)
 
-	func _draw_fish(kc: Vector2) -> void:
-		var face: float = 1.0 if _facing >= 0.0 else -1.0
-		var rot: float = _tilt_ang
-		var body: Color = fish_col
-		var outline: Color = body.darkened(0.35) if not fish_dark else Color(0.55, 0.60, 0.72, 0.9)
-		var pts := PackedVector2Array()
-		var n: int = 22
-		for i in range(n):
-			var a: float = TAU * float(i) / float(n)
-			pts.append(Vector2(cos(a) * 17.0, sin(a) * 10.5))
-		var tail := PackedVector2Array([Vector2(-13.0, 0.0), Vector2(-27.0, -10.0), Vector2(-22.0, 0.0), Vector2(-27.0, 10.0)])
-		var xf := Transform2D(rot, Vector2.ONE * FISH_SCALE, 0.0, kc)
-		var fp := PackedVector2Array()
-		for q in pts:
-			fp.append(xf * Vector2(q.x * face, q.y))
-		var ft := PackedVector2Array()
-		for q in tail:
-			ft.append(xf * Vector2(q.x * face, q.y))
-		draw_colored_polygon(ft, body.lightened(0.10))
-		draw_colored_polygon(fp, body)
-		draw_polyline(fp + PackedVector2Array([fp[0]]), outline, 1.6, true)
-		# belly highlight
-		draw_circle(xf * Vector2(2.0 * face, 3.5), 5.0, Color(1.0, 1.0, 1.0, 0.28))
-		# eye
-		var ep: Vector2 = xf * Vector2(9.0 * face, -3.0)
-		draw_circle(ep, 3.6, Color(1.0, 1.0, 1.0, 0.98))
-		draw_circle(ep + Vector2(0.8 * face, 0.2), 2.0, Color(0.05, 0.08, 0.14, 1.0))
-		draw_circle(ep + Vector2(1.4 * face, -0.6), 0.8, Color(1.0, 1.0, 1.0, 1.0))
+		# 3. Tiny glistening condensation beads on the frosted glass track
+		_draw_water_bead(c + Vector2(-hw - 10.0, -24.0), 3.6)
+		_draw_water_bead(c + Vector2(hw + 18.0, -18.0), 2.8)
+		_draw_water_bead(c + Vector2(hw - 12.0, 26.0), 3.0)
+
+		# 4. Glowing iridescent soap-bubble thumb knob gliding strictly horizontally!
+		var kp: Vector2 = c + Vector2(knob.x, 0.0)
+		var kr: float = KNOB_R * (1.06 if held else 1.0)
+		draw_circle(kp + Vector2(0.0, 3.0), kr + 2.0, Color(0.01, 0.18, 0.34, 0.30))
+		draw_circle(kp, kr, Color(0.08, 0.58, 0.86, 0.62))
+		draw_circle(kp + Vector2(0.0, kr * 0.22), kr * 0.72, Color(0.32, 0.95, 1.0, 0.34))
+		# Top glossy specular crescent
+		draw_circle(kp + Vector2(-kr * 0.22, -kr * 0.36), kr * 0.34, Color(1.0, 1.0, 1.0, 0.44))
+		draw_circle(kp + Vector2(-kr * 0.34, -kr * 0.44), kr * 0.14, Color(1.0, 1.0, 1.0, 0.88))
+		draw_arc(kp, kr, 0.0, TAU, 36, Color(0.95, 1.0, 1.0, 0.94), 2.6, true)
+
+		# Cute animated goldfish swimming inside the horizontal bubble knob!
+		var fdir: float = _facing
+		var wag: float = sin(_t * 8.0) * 2.4
+		var fc: Vector2 = kp + Vector2(0.0, 2.0)
+		var tail := PackedVector2Array([
+			fc + Vector2(-fdir * 12.0 * FISH_SCALE, 0.0),
+			fc + Vector2(-fdir * 22.0 * FISH_SCALE, -8.0 * FISH_SCALE + wag),
+			fc + Vector2(-fdir * 22.0 * FISH_SCALE, 8.0 * FISH_SCALE + wag),
+		])
+		draw_colored_polygon(tail, fish_col.lightened(0.14))
+		# Sleek oval goldfish body
+		draw_set_transform(fc, 0.0, Vector2(1.28 * FISH_SCALE, 0.82 * FISH_SCALE))
+		draw_circle(Vector2.ZERO, 12.0, fish_col)
+		draw_circle(Vector2(0.0, -3.5), 7.5, fish_col.lightened(0.26))
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		# Crisp cartoon eye
+		var eye_p: Vector2 = fc + Vector2(fdir * 8.5 * FISH_SCALE, -2.5 * FISH_SCALE)
+		draw_circle(eye_p, 3.6, Color(1.0, 1.0, 1.0, 0.98))
+		draw_circle(eye_p + Vector2(fdir * 1.1, 0.0), 1.9, Color(0.06, 0.10, 0.18, 1.0))
 
 
-## Symmetrical Bottom-Left Glossy Frutiger Aero Rare-Item Hydro-Dash Bubble Button
+## Bespoke 2000s Nintendo Wii / Frutiger Aero Aqua-Glass DROP Orb Button (Bottom-Left)
+class DropOrbButton extends Control:
+	var is_held: bool = false
+	var _active_idx: int = -1
+	var _mouse_down: bool = false
+	var _ripple_t: float = 1.0
+	var _t: float = 0.0
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_STOP
+
+	func reset_hold() -> void:
+		is_held = false
+		_active_idx = -1
+		_mouse_down = false
+		queue_redraw()
+
+	func _process(delta: float) -> void:
+		_t += delta
+		if is_held:
+			_ripple_t = fmod(_ripple_t + delta * 1.8, 1.0)
+			queue_redraw()
+		elif _ripple_t < 1.0:
+			_ripple_t = minf(1.0, _ripple_t + delta * 2.4)
+			queue_redraw()
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventScreenTouch:
+			var te := event as InputEventScreenTouch
+			if te.pressed and _active_idx == -1:
+				_active_idx = te.index
+				is_held = true
+				_ripple_t = 0.0
+			elif not te.pressed and te.index == _active_idx:
+				_active_idx = -1
+				is_held = false
+			queue_redraw()
+			accept_event()
+		elif event is InputEventMouseButton:
+			var mb := event as InputEventMouseButton
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				_mouse_down = mb.pressed
+				is_held = mb.pressed
+				if mb.pressed:
+					_ripple_t = 0.0
+				queue_redraw()
+				accept_event()
+
+	func _draw_bead(p: Vector2, r: float) -> void:
+		draw_circle(p + Vector2(0.0, r * 0.30), r * 0.96, Color(0.01, 0.18, 0.36, 0.38))
+		draw_circle(p, r, Color(0.78, 0.97, 1.0, 0.62))
+		draw_circle(p + Vector2(-r * 0.32, -r * 0.34), r * 0.36, Color(1.0, 1.0, 1.0, 0.96))
+
+	func _draw() -> void:
+		var c: Vector2 = size * 0.5
+		var base_r: float = minf(size.x, size.y) * 0.43
+		var rr: float = base_r * (0.93 if is_held else 1.0)
+
+		# Expanding water ripple ring when held
+		if is_held or _ripple_t < 1.0:
+			var rip_r: float = rr + _ripple_t * 22.0
+			draw_arc(c, rip_r, 0.0, TAU, 36, Color(0.45, 0.98, 1.0, (1.0 - _ripple_t) * 0.72), 2.8, true)
+
+		# 1. Soft outer drop shadow + luminous frosted rim
+		draw_circle(c + Vector2(0.0, 5.0), rr + 3.0, Color(0.01, 0.12, 0.28, 0.36))
+		if is_held:
+			draw_circle(c, rr + 7.0, Color(0.22, 0.94, 1.0, 0.34))
+
+		# 2. Multi-stop cerulean/cobalt -> turquoise translucent gel-glass orb
+		draw_circle(c, rr, Color(0.03, 0.34, 0.68, 0.78 if not is_held else 0.92))
+		draw_circle(c + Vector2(0.0, rr * 0.18), rr * 0.78, Color(0.08, 0.66, 0.92, 0.58))
+		# Bottom caustic bounce light crescent
+		draw_arc(c + Vector2(0.0, rr * 0.04), rr * 0.80, 0.32, PI - 0.32, 24, Color(0.46, 0.98, 1.0, 0.55), 5.0, true)
+
+		# 3. Classic 2000s Nintendo Wii / Frutiger Aero curved top specular glass crescent
+		draw_set_transform(c + Vector2(0.0, -rr * 0.34), 0.0, Vector2(1.0, 0.58))
+		draw_circle(Vector2.ZERO, rr * 0.70, Color(1.0, 1.0, 1.0, 0.36))
+		draw_circle(Vector2(-rr * 0.14, -rr * 0.12), rr * 0.36, Color(1.0, 1.0, 1.0, 0.44))
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+		# Crisp outer frosted glass ring + inner aqua bevel
+		draw_arc(c, rr, 0.0, TAU, 44, Color(0.94, 1.0, 1.0, 0.94), 3.0, true)
+		draw_arc(c, rr - 3.2, 0.0, TAU, 40, Color(0.42, 0.94, 1.0, 0.48), 1.6, true)
+
+		# 4. Bespoke crisp vector icon: stylized downward water droplet + double dive chevron!
+		var ic: Color = Color(1.0, 1.0, 1.0, 0.98)
+		var glow_ic: Color = Color(0.38, 0.96, 1.0, 0.46)
+		var drop_poly := PackedVector2Array([
+			c + Vector2(0.0, -rr * 0.48),
+			c + Vector2(rr * 0.22, -rr * 0.12),
+			c + Vector2(rr * 0.18, rr * 0.04),
+			c + Vector2(0.0, rr * 0.12),
+			c + Vector2(-rr * 0.18, rr * 0.04),
+			c + Vector2(-rr * 0.22, -rr * 0.12),
+		])
+		draw_colored_polygon(drop_poly, ic)
+		draw_circle(c + Vector2(-rr * 0.07, -rr * 0.14), rr * 0.055, Color(0.10, 0.60, 0.92, 0.55))
+		for dy_off in [rr * 0.22, rr * 0.42]:
+			var ch := PackedVector2Array([
+				c + Vector2(-rr * 0.30, dy_off - rr * 0.12),
+				c + Vector2(0.0, dy_off + rr * 0.10),
+				c + Vector2(rr * 0.30, dy_off - rr * 0.12),
+			])
+			draw_polyline(ch, glow_ic, 6.5, true)
+			draw_polyline(ch, ic, 3.2, true)
+
+		# 5. Cold-drink-commercial sparkling condensation droplets glistening on the glass orb!
+		_draw_bead(c + Vector2(-rr * 0.56, -rr * 0.22), 4.0)
+		_draw_bead(c + Vector2(rr * 0.54, -rr * 0.34), 3.2)
+		_draw_bead(c + Vector2(rr * 0.48, rr * 0.42), 3.5)
+
+
+## Bespoke 2000s Frutiger Aero Aqua-Gold Rare-Item Hydro-DASH Orb Button (Stacked Above DROP)
 class DashItemBubbleButton extends Control:
 	signal item_triggered
 	var _count: int = 0
@@ -1933,47 +2043,64 @@ class DashItemBubbleButton extends Control:
 			item_triggered.emit()
 			accept_event()
 
+	func _draw_bead(p: Vector2, r: float, alpha_m: float) -> void:
+		draw_circle(p + Vector2(0.0, r * 0.28), r * 0.94, Color(0.01, 0.22, 0.34, 0.32 * alpha_m))
+		draw_circle(p, r, Color(0.84, 0.99, 1.0, 0.60 * alpha_m))
+		draw_circle(p + Vector2(-r * 0.32, -r * 0.32), r * 0.36, Color(1.0, 1.0, 1.0, 0.95 * alpha_m))
+
 	func _draw() -> void:
 		var c: Vector2 = size * 0.5
-		var r: float = minf(size.x, size.y) * 0.44
+		var r: float = minf(size.x, size.y) * 0.42
 		var charged: bool = _count > 0
 		var pulse: float = (sin(_pulse_t) * 0.5 + 0.5) if charged else 0.0
-		var sc: float = 1.0 - _pressed_anim * 0.10 + pulse * (0.04 if charged else 0.0)
-		var rr: float = r * sc
+		var rr: float = r * (1.0 - _pressed_anim * 0.10 + pulse * (0.045 if charged else 0.0))
 
-		# Outer radiant golden-aqua glow ring when holding a rare Hydro-Dash item
+		# Outer soft shadow + radiant electric aqua-gold aura when charged
+		draw_circle(c + Vector2(0.0, 4.0), rr + 2.5, Color(0.01, 0.14, 0.26, 0.30 if charged else 0.16))
 		if charged:
-			draw_circle(c, rr + 8.0 + pulse * 4.0, Color(0.24, 0.96, 1.0, 0.22 + pulse * 0.16))
-			draw_circle(c, rr + 3.0, Color(1.0, 0.88, 0.34, 0.32 + pulse * 0.18))
+			draw_circle(c, rr + 9.0 + pulse * 5.0, Color(0.18, 0.96, 1.0, 0.24 + pulse * 0.18))
+			draw_circle(c, rr + 4.0, Color(1.0, 0.90, 0.38, 0.34 + pulse * 0.18))
 
-		# Translucent glossy water-bubble body (dimmed when empty, vivid golden-aqua when charged!)
-		var body_col: Color = Color(0.06, 0.56, 0.82, 0.68) if charged else Color(0.06, 0.28, 0.46, 0.26)
-		var rim_col: Color = Color(0.92, 0.99, 1.0, 0.94) if charged else Color(0.82, 0.96, 1.0, 0.36)
-		draw_circle(c, rr, body_col)
+		# Multi-stop glossy aqua-emerald/gold gel-glass orb
+		var base_col: Color = Color(0.04, 0.52, 0.72, 0.84) if charged else Color(0.05, 0.26, 0.44, 0.28)
+		draw_circle(c, rr, base_col)
 		if charged:
-			draw_circle(c + Vector2(0.0, rr * 0.14), rr * 0.78, Color(0.24, 0.90, 1.0, 0.38))
-		draw_arc(c, rr, 0.0, TAU, 40, rim_col, 3.0 if charged else 1.8, true)
+			draw_circle(c + Vector2(0.0, rr * 0.18), rr * 0.78, Color(0.18, 0.92, 0.88, 0.58))
+			draw_arc(c + Vector2(0.0, rr * 0.05), rr * 0.78, 0.35, PI - 0.35, 22, Color(1.0, 0.94, 0.54, 0.62), 4.5, true)
 
-		# Crisp Frutiger Aero top-left glass specular crescent
-		draw_circle(c + Vector2(-rr * 0.32, -rr * 0.36), rr * 0.22, Color(1.0, 1.0, 1.0, 0.55 if charged else 0.20))
+		# Classic curved Wii / Frutiger Aero top specular highlight
+		draw_set_transform(c + Vector2(0.0, -rr * 0.34), 0.0, Vector2(1.0, 0.58))
+		draw_circle(Vector2.ZERO, rr * 0.68, Color(1.0, 1.0, 1.0, 0.40 if charged else 0.18))
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
-		# Crisp vector Hydro-Dash lightning-wave / double-chevron icon!
-		var icon_col: Color = Color(1.0, 0.95, 0.54, 0.98) if charged else Color(0.84, 0.95, 1.0, 0.32)
-		var bolt := PackedVector2Array([
-			c + Vector2(rr * 0.10, -rr * 0.48),
-			c + Vector2(-rr * 0.30, rr * 0.04),
-			c + Vector2(rr * 0.02, rr * 0.04),
-			c + Vector2(-rr * 0.12, rr * 0.48),
-			c + Vector2(rr * 0.32, -rr * 0.06),
-			c + Vector2(rr * 0.00, -rr * 0.06),
-		])
-		draw_colored_polygon(bolt, icon_col)
+		draw_arc(c, rr, 0.0, TAU, 40, Color(0.96, 1.0, 1.0, 0.95 if charged else 0.38), 2.8 if charged else 1.8, true)
+
+		# Bespoke crisp vector icon: sleek double hydro-speed chevron + sparkling bubble trail!
+		var ic: Color = Color(1.0, 0.97, 0.72, 0.98) if charged else Color(0.84, 0.96, 1.0, 0.32)
+		var glow_ic: Color = Color(0.28, 0.98, 1.0, 0.48) if charged else Color(0.0, 0.0, 0.0, 0.0)
+		for dx_off in [-rr * 0.12, rr * 0.14]:
+			var ch := PackedVector2Array([
+				c + Vector2(dx_off - rr * 0.18, -rr * 0.30),
+				c + Vector2(dx_off + rr * 0.16, 0.0),
+				c + Vector2(dx_off - rr * 0.18, rr * 0.30),
+			])
+			if charged:
+				draw_polyline(ch, glow_ic, 6.5, true)
+			draw_polyline(ch, ic, 3.4, true)
+		# Trailing hydro-sparkle bubbles
+		draw_circle(c + Vector2(-rr * 0.44, -rr * 0.14), rr * 0.075, ic)
+		draw_circle(c + Vector2(-rr * 0.48, rr * 0.12), rr * 0.055, ic)
+
+		# Sparkling water condensation beads
+		var bm: float = 1.0 if charged else 0.45
+		_draw_bead(c + Vector2(-rr * 0.52, -rr * 0.28), 3.4, bm)
+		_draw_bead(c + Vector2(rr * 0.50, rr * 0.34), 3.0, bm)
 
 		# Count badge if > 1
 		if _count > 1:
 			var bc: Vector2 = c + Vector2(rr * 0.68, -rr * 0.64)
-			draw_circle(bc, 14.0, Color(1.0, 0.78, 0.12, 0.96))
-			draw_arc(bc, 14.0, 0.0, TAU, 20, Color(1.0, 1.0, 1.0, 0.95), 2.0, true)
+			draw_circle(bc, 13.0, Color(1.0, 0.80, 0.14, 0.98))
+			draw_arc(bc, 13.0, 0.0, TAU, 20, Color(1.0, 1.0, 1.0, 0.96), 2.0, true)
 			var f: Font = ThemeDB.fallback_font
 			if f:
-				draw_string(f, bc + Vector2(-6.0, 6.0), str(_count), HORIZONTAL_ALIGNMENT_CENTER, -1, 16, Color(0.05, 0.16, 0.28))
+				draw_string(f, bc + Vector2(-5.0, 5.5), str(_count), HORIZONTAL_ALIGNMENT_CENTER, -1, 15, Color(0.05, 0.16, 0.28))

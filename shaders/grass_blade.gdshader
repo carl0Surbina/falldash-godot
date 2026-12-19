@@ -59,6 +59,12 @@ vec3 compute_meadow_color(vec3 wpos, vec3 wnorm, float bt) {
 	vec3 col = mix(c_deep, c_mid, smoothstep(0.16, 0.76, sun_facing));
 	col = mix(col, c_crest, smoothstep(0.34, 0.92, macro * 0.52 + sun_facing * 0.48));
 
+	// Occasional warm sunlit yellow-green / golden-lime meadow patches (only on green meadows, not snowy alpine!)
+	float is_meadow = smoothstep(0.12, 0.35, c_mid.g - c_mid.b);
+	float p_n = sin(wpos.x * 0.031 + wpos.z * 0.023 + 0.7) * cos(wpos.x * 0.019 - wpos.z * 0.027 - 0.5) * 0.5 + 0.5;
+	float yellow_patch = smoothstep(0.64, 0.88, p_n) * is_meadow;
+	col = mix(col, vec3(0.70, 0.84, 0.22), yellow_patch * 0.50);
+
 	float wband = wind_band_wave(wpos.xz, TIME);
 	col = mix(col, c_wind, wband * 0.34);
 	return col;

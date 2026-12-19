@@ -7,12 +7,13 @@ const SLAM_DOWN_V: float = -88.0
 const SLAM_INITIAL_KICK: float = -34.0
 const DASH_BOOST: float = 11.5
 const DASH_COOLDOWN: float = 2.5
-const STEER_MAX_LAT: float = 24.5
+const STEER_MAX_LAT: float = 46.0
 const GROUND_FRICTION: float = 0.036
 const AIR_DRAG: float = 0.005
-const MIN_SPEED: float = 16.0
+const MIN_SPEED: float = 14.0
 const PERFECT_BOOST: float = 14.5
-const PERFECT_ANGLE_DEG: float = 46.0
+const PERFECT_ANGLE_DEG: float = 20.0
+const GOOD_ANGLE_DEG: float = 36.0
 const MAX_CREST_LAUNCH_VY: float = 24.5
 const BASE__max_hp: int = 1
 const SETTINGS_PATH: String = "user://falldash_settings.cfg"
@@ -615,7 +616,7 @@ func _on_perk_selected(perk_id: String) -> void:
 		_max_hp = new_max
 		_hp = mini(_max_hp, _hp + 1)
 		hud.update_hearts(_hp, _max_hp)
-	audio.play_ring()
+	audio.play_ui_bubble_pop()
 	audio.set_bgm_ducked(false)
 	hud.set_abilities(bool(_stats["has_jump"]), bool(_stats["has_dash"]))
 	hud.show_gameplay()
@@ -728,7 +729,18 @@ func _update_gameplay(dt: float) -> void:
 		lip_p = false
 		rem -= step
 
-	# Obstacle collision check (trees + side/front boulder crashes): costs 1 heart -> water splatter + fish flop at 0 HP!
+	# Simulate any punted Giant Inflatable Beach Balls flying & bouncing across the sky!
+	course.update_flying_beachballs(dt)
+	var bb_hit: Dictionary = course.check_and_punt_beachball(_pos, _vel)
+	if bool(bb_hit.get("hit", false)):
+		_grounded = false
+		_vel.y = maxf(_vel.y, 14.5)
+		_cam_shake = 0.28
+		droplet.trigger_squash(0.85)
+		audio.play_aero_bounce()
+		hud.show_toast("BEACH BALL PUNT!")
+
+	# Obstacle collision check (trees, cacti, ice crystals + solid rock/duck/boombox/CRT crashes): costs 1 heart!
 	if _invuln_timer <= 0.0:
 		var obs_hit: Dictionary = course.check_tree_trunk_hit(_pos)
 		if not bool(obs_hit.get("hit", false)):
@@ -897,7 +909,8 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 		hud.show_toast("LIP BOOST!")
 
 	var target_lat: float = steer * STEER_MAX_LAT
-	_lat_vel = lerpf(_lat_vel, target_lat, minf(1.0, dt * 11.0))
+	var lat_rate: float = 16.5 if _grounded else 11.5
+	_lat_vel = lerpf(_lat_vel, target_lat, minf(1.0, dt * lat_rate))
 	_vel.x = _lat_vel
 
 	if _grounded:
@@ -982,8 +995,9 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 		_speed += (accel_down + base_push - _speed * fric_rate) * dt
 
 		var max_spd: float = float(_stats["top_speed"])
+		# v0.11.2 True Earned-Speed Haste physics: gentle natural decay so Perfect dive surges sustain across hills!
 		if _speed > max_spd:
-			_speed -= (_speed - max_spd) * minf(1.0, dt * 2.8)
+			_speed -= (_speed - max_spd) * minf(1.0, dt * 0.16)
 		_speed = maxf(MIN_SPEED, _speed)
 
 		_vel.z = -_speed
@@ -1070,11 +1084,11 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 			var g_dir := Vector2(1.0, slope).normalized()
 			var angle_deg: float = rad_to_deg(acos(clampf(v_dir.dot(g_dir), -1.0, 1.0)))
 
-			if _air_time >= 0.20 and slope < -0.025 and (angle_deg < PERFECT_ANGLE_DEG or _was_slamming_air):
-				var raw_boost: float = (PERFECT_BOOST + impact * 0.56) * float(_stats["landing_boost"])
-				var soft_cap: float = float(_stats["top_speed"]) * 1.04
-				var eff_boost: float = raw_boost / (1.0 + maxf(0.0, _speed - soft_cap) * 0.055)
-				_speed += eff_boost
+			if _air_time >= 0.20 and slope < -0.04 and (angle_deg < PERFECT_ANGLE_DEG or (_was_slamming_air and slope < -0.07)):
+				# PERFECT: convert downward dive velocity directly into a sustained forward speed surge!
+				var raw_boost: float = (12.5 + impact * 0.62) * float(_stats["landing_boost"])
+				var eff_boost: float = raw_boost / (1.0 + maxf(0.0, _speed - 62.0) * 0.045)
+				_speed = minf(84.0, _speed + eff_boost)
 				_fov_kick = minf(14.0, _fov_kick + 8.5)
 				_boost_flash_t = 1.0
 				_cam_shake = clampf(0.24 + impact * 0.010, 0.22, 0.58)
@@ -1086,18 +1100,21 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 					_air_dashes_left = int(_stats["air_dashes"])
 					hud.show_toast("NOVA HYDRO BOOST!")
 				else:
-					if float(_stats.get("drop_cd_refund", 0.0)) > 0.01:
-						_dash_cd = maxf(0.0, _dash_cd * (1.0 - float(_stats["drop_cd_refund"])))
-					hud.show_toast("PERFECT SKIM!")
+					hud.show_toast("PERFECT!")
 			elif _air_time >= 0.16:
-				# Bubble-Glide Advantage: clean shallow grazes preserve momentum smoothly!
-				_cam_shake = clampf(0.10 + impact * 0.006, 0.08, 0.34)
-				droplet.trigger_squash(clampf(0.45 + impact * 0.026, 0.45, 1.25))
-				if slope < 0.01:
-					_speed += impact * 0.32
-				elif slope > 0.10 and angle_deg > 36.0:
-					_speed = maxf(MIN_SPEED, _speed * 0.92)
-				audio.play_land(false, clampf(impact / 28.0, 0.25, 1.0))
+				if angle_deg < GOOD_ANGLE_DEG and slope <= 0.04:
+					# GOOD: preserves current speed cleanly
+					_cam_shake = clampf(0.10 + impact * 0.005, 0.08, 0.26)
+					droplet.trigger_squash(clampf(0.45 + impact * 0.020, 0.45, 1.05))
+					audio.play_land(false, clampf(impact / 30.0, 0.25, 0.85))
+					hud.show_toast("GOOD")
+				else:
+					# BAD (flat slam or upslope impact): visibly bleeds 35% of speed so Dive timing genuinely matters!
+					_speed = maxf(MIN_SPEED, _speed * 0.65)
+					_cam_shake = clampf(0.28 + impact * 0.012, 0.26, 0.60)
+					droplet.trigger_squash(1.38)
+					audio.play_land(false, 1.0)
+					hud.show_toast("BAD LANDING")
 
 			_slamming = false
 			_prev_slam = false
@@ -1106,7 +1123,7 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 
 func _clamp_lateral() -> void:
 	var cx: float = course.center_x(-_pos.z)
-	var max_offset: float = 46.0
+	var max_offset: float = 48.0
 	if _pos.x < cx - max_offset:
 		_pos.x = cx - max_offset
 		_lat_vel = maxf(0.0, _lat_vel)
