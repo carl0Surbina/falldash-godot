@@ -20,8 +20,9 @@ const FAR_POOL_CHUNKS: int = 10
 
 const BAND_LEN: float = 240.0
 const ZONE_LEN: float = 1800.0
-const LAGOON_SPACING: float = 220.0
-const LAGOON_FIRST_D: float = 104.0
+const RIVER_SPACING: float = 680.0
+const RIVER_FIRST_D: float = 340.0
+const RIVER_HALF_SPAN_X: float = 88.0
 
 var course_length: float = ZONE_LEN
 var finish_z: float = -ZONE_LEN
@@ -375,7 +376,7 @@ func _prime_initial_chunks(player_z: float) -> void:
 	var cur_near: int = int(floor(-player_z / CHUNK_LEN))
 	var gen: int = _stage_gen
 	for i in range(POOL_CHUNKS):
-		var cidx: int = cur_near - 1 + i
+		var cidx: int = cur_near - 2 + i
 		var data: Dictionary = _compute_near_chunk_data(cidx, gen)
 		_commit_near_chunk(_chunks[i], data)
 	_update_grass_lod(cur_near)
@@ -407,32 +408,39 @@ func _base_height_at(x: float, z: float) -> float:
 		h = lerpf(-d * 0.08, h, smooth_b)
 	return h
 
-func _lagoon_for_slot(slot_idx: int) -> Dictionary:
-	# 100% pure deterministic lagoon descriptor for any slot_idx >= 0 (thread-safe, endless!)
-	var jitter_d: float = (_hash_f(slot_idx, stage_seed + 11) - 0.5) * 36.0 if slot_idx > 0 else 0.0
-	var d: float = LAGOON_FIRST_D + float(slot_idx) * LAGOON_SPACING + jitter_d
-	var cx_off: float = 2.5 if slot_idx == 0 else (_hash_f(slot_idx, stage_seed + 23) - 0.5) * 14.0
-	var cx: float = center_x(d) + cx_off
-	var wz: float = -d
-	var rx: float = 17.5 if slot_idx == 0 else (15.5 + _hash_f(slot_idx, stage_seed + 37) * 5.0)
-	var rz: float = 24.0 if slot_idx == 0 else (21.5 + _hash_f(slot_idx, stage_seed + 53) * 6.5)
-	var base_h: float = _base_height_at(cx, wz)
-	var water_level: float = base_h - 1.25
-	return {"slot": slot_idx, "x": cx, "z": wz, "rx": rx, "rz": rz, "water_level": water_level}
+func _river_for_slot(slot_idx: int) -> Dictionary:
+	# 100% pure deterministic meandering sideways river (thread-safe, infinite!)
+	var jitter_d: float = (_hash_f(slot_idx, stage_seed + 11) - 0.5) * 110.0 if slot_idx > 0 else 0.0
+	var d: float = RIVER_FIRST_D + float(slot_idx) * RIVER_SPACING + jitter_d
+	var cx: float = center_x(d)
+	var z0: float = -d
+	var base_hw: float = 13.5 if slot_idx == 0 else (11.5 + _hash_f(slot_idx, stage_seed + 37) * 4.0)
+	var freq: float = 0.036 if slot_idx == 0 else (0.030 + _hash_f(slot_idx, stage_seed + 53) * 0.015)
+	var phase: float = 0.65 if slot_idx == 0 else _hash_f(slot_idx, stage_seed + 71) * TAU
+	var amp_z: float = 11.5 if slot_idx == 0 else (9.5 + _hash_f(slot_idx, stage_seed + 89) * 5.0)
+	var flow_dir: float = 1.0 if (slot_idx % 2 == 0) else -1.0
+	# Compute river water level cleanly from valley floor at center so both banks slope gently down to it
+	var base_h: float = _base_height_at(cx, z0)
+	var water_level: float = base_h - 1.35
+	return {
+		"slot": slot_idx, "cx": cx, "z0": z0, "base_hw": base_hw,
+		"freq": freq, "phase": phase, "amp_z": amp_z,
+		"water_level": water_level, "flow_dir": flow_dir,
+	}
 
-func _organic_lagoon_r(dx: float, dz: float, rx: float, rz: float) -> float:
-	var nx: float = dx / rx
-	var nz: float = dz / rz
-	var r: float = sqrt(nx * nx + nz * nz)
-	var ang: float = atan2(nz, nx)
-	var wobble: float = 1.0 + 0.09 * sin(ang * 2.0 + 0.65) + 0.045 * cos(ang * 3.0 - 0.5)
-	return r / wobble
+func _river_center_z(r: Dictionary, x: float) -> float:
+	var dx: float = x - float(r["cx"])
+	return float(r["z0"]) + sin(dx * float(r["freq"]) + float(r["phase"])) * float(r["amp_z"])
 
-func _nearby_lagoon_slots(z: float) -> Array[int]:
+func _river_half_width(r: Dictionary, x: float) -> float:
+	var dx: float = x - float(r["cx"])
+	return float(r["base_hw"]) * (1.0 + 0.14 * cos(dx * 0.062 + float(r["phase"])))
+
+func _nearby_river_slots(z: float) -> Array[int]:
 	var d: float = -z
-	if d < 20.0:
+	if d < 180.0:
 		return []
-	var approx: int = int(floor((d - LAGOON_FIRST_D) / LAGOON_SPACING))
+	var approx: int = int(floor((d - RIVER_FIRST_D) / RIVER_SPACING))
 	var out: Array[int] = []
 	for s in range(maxi(0, approx - 1), approx + 2):
 		out.append(s)
@@ -440,73 +448,78 @@ func _nearby_lagoon_slots(z: float) -> Array[int]:
 
 func height_at(x: float, z: float) -> float:
 	var h: float = _base_height_at(x, z)
-	var slots: Array[int] = _nearby_lagoon_slots(z)
+	var slots: Array[int] = _nearby_river_slots(z)
 	for s in slots:
-		var p: Dictionary = _lagoon_for_slot(s)
-		var dz: float = z - float(p["z"])
-		var rz: float = float(p["rz"])
-		if absf(dz) > rz * 2.35:
+		var r: Dictionary = _river_for_slot(s)
+		if absf(z - float(r["z0"])) > float(r["amp_z"]) + float(r["base_hw"]) * 3.0 + 28.0:
 			continue
-		var dx: float = x - float(p["x"])
-		var rx: float = float(p["rx"])
-		if absf(dx) > rx * 2.35:
-			continue
-
-		var r: float = _organic_lagoon_r(dx, dz, rx, rz)
-		if r >= 2.15:
+		var rcz: float = _river_center_z(r, x)
+		var hw: float = _river_half_width(r, x)
+		var dist_z: float = absf(z - rcz)
+		var rn: float = dist_z / hw
+		if rn >= 2.35:
 			continue
 
-		var wl: float = float(p["water_level"])
-		if r < 1.0:
-			# Velvety smooth concave underwater sandy basin (zero steep rims!)
-			var bowl_depth: float = 3.25 * (1.0 - r * r)
+		var wl: float = float(r["water_level"])
+		if rn < 1.0:
+			# Smooth concave underwater sandy riverbed (zero jagged edges!)
+			var bowl_depth: float = 3.10 * (1.0 - rn * rn)
 			var floor_y: float = wl - bowl_depth
-			var rim_t: float = _quintic((r - 0.62) / 0.38)
-			var carved_y: float = lerpf(floor_y, wl + 0.08, rim_t)
+			var rim_t: float = _quintic((rn - 0.62) / 0.38)
+			var carved_y: float = lerpf(floor_y, wl + 0.06, rim_t)
 			h = minf(h, carved_y)
 		else:
-			# Broad, silky-smooth golden beach apron (r in 1.0..2.15 -> ~18-24m wide gentle roll!)
-			var t_out: float = (r - 1.0) / 1.15
+			# Wide, silky-smooth golden sandy riverbank apron (rn in 1.0..2.35 -> ~16-20m wide gentle roll!)
+			var t_out: float = (rn - 1.0) / 1.35
 			var blend_out: float = 1.0 - _quintic(t_out)
-			var beach_y: float = wl + 0.08 + _quintic(clampf((r - 1.0) / 0.95, 0.0, 1.0)) * 2.85
-			h = lerpf(h, beach_y, blend_out)
+			var bank_y: float = wl + 0.06 + _quintic(clampf((rn - 1.0) / 1.05, 0.0, 1.0)) * 3.10
+			h = lerpf(h, bank_y, blend_out)
 
 	return h
 
 func _lagoon_info_at(x: float, z: float) -> Vector2:
+	# Returns Vector2(rel_height_to_water, riverbank_sand_mask) for tri-zone shader & strict grass exclusion!
 	var best_mask: float = 0.0
-	var best_rel: float = 5.0
-	var slots: Array[int] = _nearby_lagoon_slots(z)
+	var best_rel: float = 8.0
+	var slots: Array[int] = _nearby_river_slots(z)
 	for s in slots:
-		var p: Dictionary = _lagoon_for_slot(s)
-		var dz: float = z - float(p["z"])
-		var rz: float = float(p["rz"])
-		if absf(dz) > rz * 2.0:
+		var r: Dictionary = _river_for_slot(s)
+		if absf(z - float(r["z0"])) > float(r["amp_z"]) + float(r["base_hw"]) * 3.0 + 28.0:
 			continue
-		var dx: float = x - float(p["x"])
-		var rx: float = float(p["rx"])
-		if absf(dx) > rx * 2.0:
-			continue
-		var r: float = _organic_lagoon_r(dx, dz, rx, rz)
-		if r < 1.72:
-			var mask: float = 1.0 - _quintic((r - 1.15) / 0.57)
+		var rcz: float = _river_center_z(r, x)
+		var hw: float = _river_half_width(r, x)
+		var rn: float = absf(z - rcz) / hw
+		if rn < 2.10:
+			var mask: float = 1.0 - _quintic((rn - 1.25) / 0.85)
 			if mask > best_mask:
 				best_mask = mask
-				best_rel = height_at(x, z) - float(p["water_level"])
+				best_rel = height_at(x, z) - float(r["water_level"])
 	return Vector2(best_rel, best_mask)
 
 func water_level_at(x: float, z: float) -> float:
-	var slots: Array[int] = _nearby_lagoon_slots(z)
+	var slots: Array[int] = _nearby_river_slots(z)
 	for s in slots:
-		var p: Dictionary = _lagoon_for_slot(s)
-		var dx: float = x - float(p["x"])
-		var dz: float = z - float(p["z"])
-		var r: float = _organic_lagoon_r(dx, dz, float(p["rx"]), float(p["rz"]))
-		if r < 1.18:
-			var wl: float = float(p["water_level"])
+		var r: Dictionary = _river_for_slot(s)
+		if absf(z - float(r["z0"])) > float(r["amp_z"]) + float(r["base_hw"]) * 2.0 + 8.0:
+			continue
+		var rcz: float = _river_center_z(r, x)
+		var hw: float = _river_half_width(r, x)
+		if absf(z - rcz) < hw * 1.18:
+			var wl: float = float(r["water_level"])
 			if height_at(x, z) < wl:
 				return wl
 	return -99999.0
+
+func get_river_exit_z(x: float, z: float) -> float:
+	# Returns a safe Z coordinate just past the far riverbank (-Z side) when Gary pops out after dissolving!
+	var slots: Array[int] = _nearby_river_slots(z)
+	for s in slots:
+		var r: Dictionary = _river_for_slot(s)
+		var rcz: float = _river_center_z(r, x)
+		var hw: float = _river_half_width(r, x)
+		if absf(z - rcz) < hw * 2.2:
+			return rcz - hw * 1.38 - 4.5
+	return z - 18.0
 
 func surface_height_at(x: float, z: float) -> float:
 	return maxf(height_at(x, z), water_level_at(x, z))
@@ -535,7 +548,7 @@ func update_chunks(player_z: float) -> void:
 
 	var needed_near: Dictionary = {}
 	for i in range(POOL_CHUNKS):
-		needed_near[cur_near - 1 + i] = true
+		needed_near[cur_near - 2 + i] = true
 
 	var needed_far: Dictionary = {}
 	for i in range(FAR_POOL_CHUNKS):
@@ -599,7 +612,7 @@ func update_chunks(player_z: float) -> void:
 	_worker_mutex.lock()
 	var gen: int = _stage_gen
 	for i in range(POOL_CHUNKS + 2):
-		var cidx: int = cur_near - 1 + i
+		var cidx: int = cur_near - 2 + i
 		if not have_near.has(cidx) and not _pending_near.has(cidx):
 			_pending_near[cidx] = true
 			var tid: int = WorkerThreadPool.add_task(_worker_build_near.bind(cidx, gen))
@@ -787,9 +800,9 @@ func _compute_near_chunk_data(chunk_idx: int, gen: int) -> Dictionary:
 		var v01: int = v00 + vx_count
 		var v11: int = v01 + 1
 
-		var mask_s: float = lerpf(lerpf(l_mask[v00], l_mask[v10], tx), lerpf(l_mask[v01], l_mask[v11], tx), tz)
-		var rel_s: float = lerpf(lerpf(l_rel[v00], l_rel[v10], tx), lerpf(l_rel[v01], l_rel[v11], tx), tz)
-		if mask_s > 0.25 and rel_s < 2.2:
+		var max_mask: float = maxf(maxf(l_mask[v00], l_mask[v10]), maxf(l_mask[v01], l_mask[v11]))
+		var min_rel: float = minf(minf(l_rel[v00], l_rel[v10]), minf(l_rel[v01], l_rel[v11]))
+		if max_mask > 0.01 or min_rel < 2.2:
 			continue
 		var ny: float = lerpf(lerpf(norms[v00].y, norms[v10].y, tx), lerpf(norms[v01].y, norms[v11].y, tx), tz)
 		if ny < 0.72:
@@ -965,15 +978,15 @@ func _spawn_band(band_idx: int, immediate_trees: bool = false) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = stage_seed + band_idx * 4999 + 131
 
-	# 1. Flat lagoon water planes whose center falls in [d_start, d_end)
-	var s_min: int = maxi(0, int(floor((d_start - LAGOON_FIRST_D) / LAGOON_SPACING)) - 1)
-	var s_max: int = int(ceil((d_end - LAGOON_FIRST_D) / LAGOON_SPACING)) + 1
+	# 1. Organic meandering sideways rivers whose center falls in [d_start, d_end)
+	var s_min: int = maxi(0, int(floor((d_start - RIVER_FIRST_D) / RIVER_SPACING)) - 1)
+	var s_max: int = int(ceil((d_end - RIVER_FIRST_D) / RIVER_SPACING)) + 1
 	for s in range(s_min, s_max + 1):
-		var p: Dictionary = _lagoon_for_slot(s)
-		var pd: float = -float(p["z"])
-		if pd >= d_start and pd < d_end:
-			b_lagoons.append(p)
-			_spawn_flat_lagoon_mesh(root, float(p["x"]), float(p["z"]), float(p["rx"]), float(p["rz"]), float(p["water_level"]))
+		var r: Dictionary = _river_for_slot(s)
+		var rd_c: float = -float(r["z0"])
+		if rd_c >= d_start and rd_c < d_end:
+			b_lagoons.append(r)
+			_spawn_river_mesh(root, r)
 
 	# 2. Trees & sculpted mossy river-boulders
 	var d: float = maxf(42.0, d_start + 8.0)
@@ -1116,13 +1129,15 @@ func _spawn_milestone_gate(parent: Node3D, gate_d: float) -> void:
 	arch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(arch)
 
-func _spawn_flat_lagoon_mesh(parent: Node3D, cx: float, cz: float, rx: float, rz: float, wl: float) -> void:
-	var seg_x: int = 18
-	var seg_z: int = 20
+func _spawn_river_mesh(parent: Node3D, r: Dictionary) -> void:
+	# Winding S-bend ribbon water mesh spanning full terrain width across the valley!
+	var seg_x: int = 38
+	var seg_z: int = 14
 	var vx_count: int = seg_x + 1
 	var vz_count: int = seg_z + 1
-	var span_x: float = rx * 1.35
-	var span_z: float = rz * 1.35
+	var cx: float = float(r["cx"])
+	var wl: float = float(r["water_level"])
+	var flow_enc: float = 1.0 if float(r["flow_dir"]) > 0.0 else 0.0
 
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
@@ -1135,19 +1150,21 @@ func _spawn_flat_lagoon_mesh(parent: Node3D, cx: float, cz: float, rx: float, rz
 	uvs.resize(total)
 	colors.resize(total)
 
-	for iz in range(vz_count):
-		var v: float = float(iz) / float(seg_z)
-		var wz: float = cz + (v * 2.0 - 1.0) * span_z
-		for ix in range(vx_count):
-			var u: float = float(ix) / float(seg_x)
-			var wx: float = cx + (u * 2.0 - 1.0) * span_x
+	for ix in range(vx_count):
+		var u: float = float(ix) / float(seg_x)
+		var wx: float = cx + (u * 2.0 - 1.0) * RIVER_HALF_SPAN_X
+		var rcz: float = _river_center_z(r, wx)
+		var hw: float = _river_half_width(r, wx) * 1.28
+		for iz in range(vz_count):
+			var v: float = float(iz) / float(seg_z)
+			var wz: float = rcz + (v * 2.0 - 1.0) * hw
 			var floor_y: float = height_at(wx, wz)
 			var depth_m: float = maxf(0.0, wl - floor_y)
 			var vi: int = iz * vx_count + ix
 			verts[vi] = Vector3(wx, wl, wz)
 			norms[vi] = Vector3.UP
 			uvs[vi] = Vector2(u, v)
-			colors[vi] = Color(clampf(depth_m / 4.5, 0.0, 1.0), 0.0, 0.0, 1.0)
+			colors[vi] = Color(clampf(depth_m / 4.5, 0.0, 1.0), flow_enc, 0.0, 1.0)
 
 	indices.resize(seg_x * seg_z * 6)
 	var ii: int = 0
@@ -1179,20 +1196,19 @@ func _spawn_flat_lagoon_mesh(parent: Node3D, cx: float, cz: float, rx: float, rz
 	parent.add_child(mi)
 
 func get_first_water_pool() -> Dictionary:
-	return _lagoon_for_slot(0)
+	return _river_for_slot(0)
 
 func is_in_water(x: float, y: float, z: float) -> bool:
 	var wl: float = water_level_at(x, z)
 	return wl > -90000.0 and y <= wl + 0.65
 
-func is_near_water(x: float, z: float, margin: float = 6.5) -> bool:
-	var slots: Array[int] = _nearby_lagoon_slots(z)
+func is_near_water(x: float, z: float, margin: float = 8.0) -> bool:
+	var slots: Array[int] = _nearby_river_slots(z)
 	for s in slots:
-		var p: Dictionary = _lagoon_for_slot(s)
-		var dx: float = x - float(p["x"])
-		var dz: float = z - float(p["z"])
-		var r: float = _organic_lagoon_r(dx, dz, float(p["rx"]) + margin, float(p["rz"]) + margin)
-		if r < 1.15:
+		var r: Dictionary = _river_for_slot(s)
+		var rcz: float = _river_center_z(r, x)
+		var hw: float = _river_half_width(r, x)
+		if absf(z - rcz) < hw * 1.45 + margin:
 			return true
 	return false
 

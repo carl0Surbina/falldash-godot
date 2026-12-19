@@ -15,6 +15,7 @@ const PERFECT_BOOST: float = 11.5
 const PERFECT_ANGLE_DEG: float = 30.0
 const MAX_CREST_LAUNCH_VY: float = 12.8
 const MAX_HEARTS: int = 3
+const SKIM_MIN_SPEED_KMH: float = 120.0
 
 var course: TerrainCourse
 var skyline: EcoSkyline
@@ -130,6 +131,11 @@ var _prev_slam: bool = false
 var _was_slamming_air: bool = false
 var _in_water: bool = false
 var _water_skim_timer: float = 0.0
+var _dissolve_pct: float = 0.0
+var _fast_skimming: bool = false
+var _river_toast_shown: bool = false
+var _dissolve_warn_shown: bool = false
+var _cam_dist: float = 12.2
 var _air_time: float = 0.0
 var _coyote_timer: float = 0.0
 var _dash_cd: float = 0.0
@@ -408,6 +414,11 @@ func _begin_stage(stage_num: int) -> void:
 	_prev_slam = false
 	_was_slamming_air = false
 	_in_water = false
+	_fast_skimming = false
+	_dissolve_pct = 0.0
+	_river_toast_shown = false
+	_dissolve_warn_shown = false
+	_cam_dist = 12.2
 	_air_time = 0.0
 	_dash_cd = 0.0
 	_invuln_timer = 0.0
@@ -524,7 +535,7 @@ func _update_gameplay(dt: float) -> void:
 	skyline.update_skyline(dt, _pos, course.center_x(-_pos.z))
 	var gy: float = course.surface_height_at(_pos.x, _pos.z)
 	droplet.global_position = _pos
-	droplet.update_visual(dt, _vel, steer, _grounded, _slamming, _in_water, gy, _invuln_timer > 0.0, _air_time)
+	droplet.update_visual(dt, _vel, steer, _grounded, _slamming, _in_water, gy, _invuln_timer > 0.0, _air_time, _fast_skimming, _dissolve_pct)
 
 	var items: Dictionary = course.animate_items(dt, _pos, float(_stats["magnet"]))
 	var c_gain: int = int(items["coins"])
@@ -578,6 +589,34 @@ func _handle_tree_collision(tree: Dictionary) -> void:
 		_state = "gameover"
 		hud.show_gameover(_stage_num, _coins)
 
+func _handle_river_dissolve() -> void:
+	_dissolve_pct = 0.0
+	_fast_skimming = false
+	_in_water = false
+	_river_toast_shown = false
+	_dissolve_warn_shown = false
+	_hp = maxi(0, _hp - 1)
+	_invuln_timer = 1.5
+	audio.play_tree_bloop()
+	audio.play_fish_reentry()
+	droplet.trigger_tree_splash()
+	hud.update_hearts(_hp, MAX_HEARTS)
+	hud.show_toast("DISSOLVED! -1 ♥")
+
+	if _hp <= 0:
+		_state = "gameover"
+		hud.show_gameover(_stage_num, _coins)
+		return
+
+	# Pop Gary cleanly forward & up onto the far riverbank with restored droplet & safe momentum!
+	var exit_z: float = course.get_river_exit_z(_pos.x, _pos.z)
+	var exit_y: float = course.surface_height_at(_pos.x, exit_z)
+	_pos = Vector3(_pos.x, exit_y + 1.4, exit_z)
+	_grounded = false
+	_air_time = 0.05
+	_speed = maxf(_speed, 26.0)
+	_vel = Vector3(_lat_vel * 0.4, 7.5, -_speed)
+
 func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool, dash_pressed: bool) -> void:
 	if _dash_cd > 0.0:
 		_dash_cd = maxf(0.0, _dash_cd - dt)
@@ -616,21 +655,39 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 
 		_in_water = course.is_in_water(_pos.x, _pos.y, _pos.z)
 		if _in_water:
-			_water_skim_timer += dt
-			if _water_skim_timer >= 0.24:
-				_water_skim_timer = 0.0
-				audio.play_skim()
-				hud.show_toast("HYDRO SKIM")
-			var water_top: float = float(_stats["top_speed"]) * 1.10
-			if _speed < water_top:
-				_speed = minf(water_top, _speed + 16.0 * dt)
+			var kmh_now: float = _speed * 3.6
+			if kmh_now >= SKIM_MIN_SPEED_KMH:
+				# Fast crossing (>= 120 km/h): clean hydroplane skim with twin side wake waves & zero dissolve!
+				_fast_skimming = true
+				_dissolve_warn_shown = false
+				_dissolve_pct = maxf(0.0, _dissolve_pct - dt * 2.4)
+				if not _river_toast_shown:
+					_river_toast_shown = true
+					audio.play_skim()
+					hud.show_toast("HYDRO SKIM!")
+			else:
+				# Slow crossing (< 120 km/h): Gary's droplet gradually dissolves into the river!
+				_fast_skimming = false
+				if not _dissolve_warn_shown:
+					_dissolve_warn_shown = true
+					hud.show_toast("TOO SLOW! SPEED UP!")
+				var slow_frac: float = clampf(1.0 - kmh_now / SKIM_MIN_SPEED_KMH, 0.0, 1.0)
+				var dissolve_rate: float = lerpf(0.46, 0.88, slow_frac)
+				_dissolve_pct += dissolve_rate * dt
+				if _dissolve_pct >= 1.0:
+					_handle_river_dissolve()
+					return
 		else:
+			_fast_skimming = false
+			_river_toast_shown = false
+			_dissolve_warn_shown = false
 			_water_skim_timer = 0.0
+			_dissolve_pct = maxf(0.0, _dissolve_pct - dt * 2.6)
 
 		var slope: float = course.surface_slope_at(_pos.x, _pos.z)
 		var accel_down: float = -GRAVITY * slope * 1.12
 		var base_push: float = 4.2 * float(_stats["accel"]) if _speed < 24.0 else 0.0
-		var fric_rate: float = GROUND_FRICTION * (0.35 if _in_water else 1.0)
+		var fric_rate: float = GROUND_FRICTION * (0.20 if _fast_skimming else (0.75 if _in_water else 1.0))
 		_speed += (accel_down + base_push - _speed * fric_rate) * dt
 
 		var max_spd: float = float(_stats["top_speed"])
@@ -656,7 +713,11 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 	else:
 		_air_time += dt
 		_in_water = false
+		_fast_skimming = false
+		_river_toast_shown = false
+		_dissolve_warn_shown = false
 		_water_skim_timer = 0.0
+		_dissolve_pct = maxf(0.0, _dissolve_pct - dt * 2.6)
 
 		if jump_pressed and bool(_stats["has_jump"]) and _coyote_timer > 0.0:
 			_coyote_timer = 0.0
@@ -745,6 +806,39 @@ func _update_camera(dt: float, steer: float) -> void:
 	var gy: float = course.surface_height_at(_pos.x, _pos.z)
 	var air_h: float = maxf(0.0, _pos.y - gy)
 
-	# Lifted framing keeping droplet cleanly ~30-34% up from bottom edge (comfortably above bottom HUD!)
-	var uphill_drop: float = clampf(slope * 3.4, 0.0, 1.5)
-	var speed_pullback: float = clampf((_speed - 18.0) * 0.075, 0.0, 2.8)
+	# Smoothly lerp ONLY scalar follow distance (11.0..14.5m); lock world Z directly to _pos.z + _cam_dist
+	# so Gary can NEVER outrun or leave the camera behind at 150-250+ km/h!
+	var speed_pullback: float = clampf((_speed - 18.0) * 0.065, 0.0, 2.4)
+	var target_dist: float = clampf(11.4 + speed_pullback + minf(air_h * 0.14, 1.4), 11.0, 14.5)
+	_cam_dist = lerpf(_cam_dist, target_dist, minf(1.0, dt * 6.5))
+
+	var cam_z: float = _pos.z + _cam_dist
+	var target_x: float = _pos.x + steer * 1.45
+	var uphill_drop: float = clampf(slope * 3.0, 0.0, 1.4)
+	var target_y: float = _pos.y + 5.8 + minf(air_h * 0.25, 3.2) - uphill_drop
+
+	if not _cam_pos.is_finite():
+		_cam_pos = Vector3(target_x, target_y, cam_z)
+
+	_cam_pos.x = lerpf(_cam_pos.x, target_x, minf(1.0, dt * 10.5))
+	_cam_pos.y = lerpf(_cam_pos.y, target_y, minf(1.0, dt * 8.5))
+	_cam_pos.z = cam_z
+
+	# Hard safety clamps relative to Gary & terrain height so Gary stays framed cleanly every frame!
+	_cam_pos.x = clampf(_cam_pos.x, _pos.x - 5.0, _pos.x + 5.0)
+	var cam_gy: float = course.surface_height_at(_cam_pos.x, _cam_pos.z)
+	_cam_pos.y = maxf(_cam_pos.y, cam_gy + 2.6)
+
+	var look_z: float = _pos.z - 22.0
+	var target_look := Vector3(_pos.x + steer * 2.2, _pos.y + 1.6 - uphill_drop * 0.3, look_z)
+	if not _cam_look.is_finite():
+		_cam_look = target_look
+	_cam_look.x = lerpf(_cam_look.x, target_look.x, minf(1.0, dt * 12.0))
+	_cam_look.y = lerpf(_cam_look.y, target_look.y, minf(1.0, dt * 10.0))
+	_cam_look.z = look_z
+
+	cam.global_position = _cam_pos
+	_safe_look(_cam_look)
+
+	var target_fov: float = clampf(64.0 + (_speed - 18.0) * 0.32, 64.0, 78.0)
+	cam.fov = lerpf(cam.fov, target_fov, minf(1.0, dt * 5.0))

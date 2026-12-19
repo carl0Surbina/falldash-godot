@@ -22,6 +22,12 @@ var burst_particles: CPUParticles3D
 var tree_splash_particles: CPUParticles3D
 var fish_splash_particles: CPUParticles3D
 var landing_splash_particles: CPUParticles3D
+var side_spray_l: CPUParticles3D
+var side_spray_r: CPUParticles3D
+var dissolve_particles: CPUParticles3D
+var wake_fin_l: MeshInstance3D
+var wake_fin_r: MeshInstance3D
+var _skim_wake_cur: float = 0.0
 
 var _scale_cur: Vector3 = Vector3.ONE
 var _scale_vel: Vector3 = Vector3.ZERO
@@ -75,7 +81,67 @@ func _ready() -> void:
 	shadow_mesh.material_override = sh_mat
 	add_child(shadow_mesh)
 
+	_build_skim_wakes()
 	_build_particles()
+
+func _build_wake_fin_mesh(side: float) -> ArrayMesh:
+	# Sleek curved translucent aqua-white hydroplane wake crest curving outward & back!
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var indices := PackedInt32Array()
+	var segs: int = 8
+	for i in range(segs + 1):
+		var t: float = float(i) / float(segs)
+		var z_p: float = lerpf(-0.35, 2.35, t)
+		var x_base: float = side * (0.42 + t * 0.95)
+		var arch_h: float = sin(t * PI) * 0.92 * (1.0 - t * 0.25)
+		var curl_x: float = side * (0.28 + sin(t * PI) * 0.42)
+		verts.append(Vector3(x_base, 0.02, z_p))
+		verts.append(Vector3(x_base + curl_x, 0.05 + arch_h, z_p + 0.14))
+		norms.append(Vector3(side * 0.5, 0.85, 0.1).normalized())
+		norms.append(Vector3(side * 0.7, 0.68, 0.15).normalized())
+		uvs.append(Vector2(t, 0.0))
+		uvs.append(Vector2(t, 1.0))
+	for i in range(segs):
+		var a: int = i * 2
+		var b: int = a + 1
+		var c: int = a + 2
+		var d: int = a + 3
+		indices.append_array([a, b, c, b, d, c])
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = norms
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return m
+
+func _build_skim_wakes() -> void:
+	var wmat := StandardMaterial3D.new()
+	wmat.albedo_color = Color(0.84, 0.98, 1.0, 0.78)
+	wmat.emission_enabled = true
+	wmat.emission = Color(0.55, 0.95, 1.0)
+	wmat.emission_energy_multiplier = 0.42
+	wmat.roughness = 0.12
+	wmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	wmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	wake_fin_l = MeshInstance3D.new()
+	wake_fin_l.mesh = _build_wake_fin_mesh(-1.0)
+	wake_fin_l.material_override = wmat
+	wake_fin_l.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	wake_fin_l.visible = false
+	add_child(wake_fin_l)
+
+	wake_fin_r = MeshInstance3D.new()
+	wake_fin_r.mesh = _build_wake_fin_mesh(1.0)
+	wake_fin_r.material_override = wmat
+	wake_fin_r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	wake_fin_r.visible = false
+	add_child(wake_fin_r)
 
 func _build_goldfish() -> void:
 	# Vivid, cute stylized 3D tangerine-orange goldfish swimming inside the clear droplet (opaque, render_priority = 0)
@@ -487,7 +553,7 @@ func _align_y_to(dir: Vector3) -> Basis:
 	var fwd_v: Vector3 = up_v.cross(right_v).normalized()
 	return Basis(right_v, up_v, fwd_v).orthonormalized()
 
-func update_visual(dt: float, vel: Vector3, steer: float, grounded: bool, slamming: bool, in_water: bool, ground_y: float, invuln_blink: bool = false, air_time: float = 0.0) -> void:
+func update_visual(dt: float, vel: Vector3, steer: float, grounded: bool, slamming: bool, in_water: bool, ground_y: float, invuln_blink: bool = false, air_time: float = 0.0, fast_skimming: bool = false, dissolve_pct: float = 0.0) -> void:
 	var speed: float = maxf(8.0, Vector2(vel.x, vel.z).length())
 	var height_above: float = maxf(0.0, global_position.y - ground_y)
 
@@ -530,7 +596,30 @@ func update_visual(dt: float, vel: Vector3, steer: float, grounded: bool, slammi
 	_scale_cur.x = clampf(_scale_cur.x, 0.62, 1.50)
 	_scale_cur.y = clampf(_scale_cur.y, 0.54, 1.62)
 	_scale_cur.z = clampf(_scale_cur.z, 0.62, 1.50)
-	shell_pivot.scale = _scale_cur
+	# Apply visible droplet dissolve shrink/flatten when Gary is too slow in a river!
+	var d_cl: float = clampf(dissolve_pct, 0.0, 1.0)
+	var d_xz: float = lerpf(1.0, 0.36, d_cl)
+	var d_y: float = lerpf(1.0, 0.30, d_cl)
+	shell_pivot.scale = Vector3(_scale_cur.x * d_xz, _scale_cur.y * d_y, _scale_cur.z * d_xz)
+	center_pivot.position.y = lerpf(1.05, 0.48, d_cl)
+	center_pivot.visible = (not invuln_blink) or ((int(Time.get_ticks_msec() / 70) % 2) == 0)
+
+	# Twin V-shaped side wake waves & outward side spray when fast-skimming a river!
+	_skim_wake_cur = lerpf(_skim_wake_cur, 1.0 if fast_skimming else 0.0, minf(1.0, dt * 14.0))
+	var wake_vis: bool = _skim_wake_cur > 0.04
+	if wake_fin_l and wake_fin_r:
+		wake_fin_l.visible = wake_vis
+		wake_fin_r.visible = wake_vis
+		if wake_vis:
+			var pulse: float = 0.92 + 0.14 * sin(float(Time.get_ticks_msec()) * 0.025)
+			var ws := Vector3(_skim_wake_cur * 1.15, _skim_wake_cur * pulse * 1.15, _skim_wake_cur * 1.25)
+			wake_fin_l.scale = ws
+			wake_fin_r.scale = ws
+	if side_spray_l and side_spray_r:
+		side_spray_l.emitting = fast_skimming
+		side_spray_r.emitting = fast_skimming
+	if dissolve_particles:
+		dissolve_particles.emitting = d_cl > 0.04
 
 	# 3. Juicy multi-frequency 3D liquid surface ripples + grounded belly flatten + turn slosh
 	_boost_glow = maxf(0.0, _boost_glow - dt * 1.9)
@@ -538,7 +627,7 @@ func update_visual(dt: float, vel: Vector3, steer: float, grounded: bool, slammi
 	_ground_flat_cur = lerpf(_ground_flat_cur, 1.0 if grounded else 0.0, minf(1.0, dt * 12.0))
 	_slosh_cur = lerpf(_slosh_cur, steer, minf(1.0, dt * 10.0))
 
-	var wobble: float = 0.056 + speed_frac * 0.022 + (0.028 if in_water else 0.0) + (0.032 if slamming else 0.0) + absf(steer) * 0.024 + _wobble_pulse
+	var wobble: float = 0.056 + speed_frac * 0.022 + (0.028 if in_water else 0.0) + (0.032 if slamming else 0.0) + absf(steer) * 0.024 + d_cl * 0.055 + _wobble_pulse
 	droplet_mat.set_shader_parameter("wobble_amp", clampf(wobble, 0.050, 0.145))
 	droplet_mat.set_shader_parameter("ground_flat", _ground_flat_cur)
 	droplet_mat.set_shader_parameter("slosh_x", _slosh_cur)
