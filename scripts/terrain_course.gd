@@ -102,6 +102,10 @@ var _glb_ice_crystal_mesh: Mesh
 var _glb_umbrella_scene: PackedScene
 var _wet_droplet_normal_tex: ImageTexture
 var _flying_beachballs: Array[Dictionary] = []
+var sky_rails: Array[Dictionary] = []
+var _rail_bark_mat: StandardMaterial3D
+var _rail_ice_mat: StandardMaterial3D
+var _rail_spine_mat: StandardMaterial3D
 
 var _bands_root: Node3D
 var _tree_scenes: Array[PackedScene] = []
@@ -1485,6 +1489,7 @@ func _rebuild_active_lookups() -> void:
 	boost_rings.clear()
 	coins.clear()
 	dash_pickups.clear()
+	sky_rails.clear()
 	for k in _bands.keys():
 		var b: Dictionary = _bands[k]
 		water_pools.append_array(b["lagoons"])
@@ -1494,6 +1499,48 @@ func _rebuild_active_lookups() -> void:
 		coins.append_array(b["coins"])
 		if b.has("dash_pickups"):
 			dash_pickups.append_array(b["dash_pickups"])
+		if b.has("sky_rails"):
+			sky_rails.append_array(b["sky_rails"])
+
+func _try_reserve_spot(occupied: Array[Dictionary], adj_occupied: Array[Dictionary], x: float, z: float, radius: float, extra_gap: float = 12.0, kind: String = "prop") -> bool:
+	# Strict unified anti-overlap & anti-clumping spatial check across current + adjacent bands!
+	for e in occupied:
+		var min_d: float = float(e["r"]) + radius + extra_gap
+		var dx: float = x - float(e["x"])
+		var dz: float = z - float(e["z"])
+		if dx * dx + dz * dz < min_d * min_d:
+			return false
+	for e in adj_occupied:
+		var min_d: float = float(e["r"]) + radius + extra_gap
+		var dx: float = x - float(e["x"])
+		var dz: float = z - float(e["z"])
+		if dx * dx + dz * dz < min_d * min_d:
+			return false
+	occupied.append({"x": x, "z": z, "r": radius, "kind": kind})
+	return true
+
+func verify_no_overlaps() -> Dictionary:
+	# Automated audit across all active bands: counts any pairs closer than (rA + rB + 8.0m)
+	var all_pts: Array[Dictionary] = []
+	for k in _bands.keys():
+		var b: Dictionary = _bands[k]
+		if b.has("occupied"):
+			all_pts.append_array(b["occupied"])
+	var overlaps: int = 0
+	var min_clearance: float = 999.0
+	for i in range(all_pts.size()):
+		var a: Dictionary = all_pts[i]
+		for j in range(i + 1, all_pts.size()):
+			var b: Dictionary = all_pts[j]
+			var dx: float = float(a["x"]) - float(b["x"])
+			var dz: float = float(a["z"]) - float(b["z"])
+			var dist: float = sqrt(dx * dx + dz * dz)
+			var clearance: float = dist - (float(a["r"]) + float(b["r"]))
+			if clearance < min_clearance:
+				min_clearance = clearance
+			if clearance < 8.0:
+				overlaps += 1
+	return {"total_props": all_pts.size(), "overlaps": overlaps, "min_clearance_m": snappedf(min_clearance, 0.01)}
 
 func _spawn_band(band_idx: int, immediate_trees: bool = false) -> void:
 	var d_start: float = float(band_idx) * BAND_LEN
@@ -1508,6 +1555,12 @@ func _spawn_band(band_idx: int, immediate_trees: bool = false) -> void:
 	var b_rings: Array[Dictionary] = []
 	var b_coins: Array[Dictionary] = []
 	var b_dash_pickups: Array[Dictionary] = []
+	var b_sky_rails: Array[Dictionary] = []
+	var b_occupied: Array[Dictionary] = []
+	var adj_occupied: Array[Dictionary] = []
+	for adj_bi in [band_idx - 1, band_idx + 1]:
+		if _bands.has(adj_bi) and _bands[adj_bi].has("occupied"):
+			adj_occupied.append_array(_bands[adj_bi]["occupied"])
 	var clear_zones: Array[Vector2] = [] # [d_min, d_max] reserved strictly for intentional Flow Sequences!
 
 	var rng := RandomNumberGenerator.new()
@@ -1527,8 +1580,12 @@ func _spawn_band(band_idx: int, immediate_trees: bool = false) -> void:
 				b_lagoons.append(r)
 				_spawn_river_mesh(root, r)
 
-	# 2b-v11.1: Hand-Authored Intentional Flow Sequence Director (Colossal Haste-Scale Landmarks, Giant Arching Palms & Rare Dash Orb!)
-	_spawn_flow_sequence(root, band_idx, d_start, d_end, is_desert_band, b_rideables, b_dash_pickups, clear_zones, rng)
+	# 2a-v11.3: Colossal, Grand, Sky-High Long Traversal Rail (175-225m long, 18-38m high Haste sky-rail!)
+	if (band_idx % 2) == 0:
+		_spawn_colossal_sky_rail(root, band_idx, d_start, zone_b, b_sky_rails, b_occupied, adj_occupied, clear_zones, rng)
+
+	# 2b-v11.3: Hand-Authored Intentional Flow Sequence Director (with strict anti-overlap registry!)
+	_spawn_flow_sequence(root, band_idx, d_start, d_end, is_desert_band, b_rideables, b_dash_pickups, b_occupied, adj_occupied, clear_zones, rng)
 
 	# 2. Trees & sculpted mossy river-boulders
 	var d: float = maxf(42.0, d_start + 8.0)
@@ -1543,6 +1600,8 @@ func _spawn_band(band_idx: int, immediate_trees: bool = false) -> void:
 			if normal_at(px, pz).y < 0.80:
 				continue
 			if not is_desert_band and not _tree_scenes.is_empty():
+				if not _try_reserve_spot(b_occupied, adj_occupied, px, pz, 4.5, 12.0, "tree"):
+					continue
 				var ts: PackedScene = _tree_scenes[rng.randi() % _tree_scenes.size()]
 				var sc: float = rng.randf_range(2.3, 3.5)
 				var gy: float = height_at(px, pz)
@@ -1573,7 +1632,7 @@ func _spawn_band(band_idx: int, immediate_trees: bool = false) -> void:
 			var rside: float = -1.0 if rng.randf() < 0.5 else 1.0
 			var rx: float = cx + rside * rng.randf_range(18.0, 32.0)
 			var rz: float = -d - rng.randf_range(6.0, 18.0)
-			if not is_near_water(rx, rz, 6.5) and normal_at(rx, rz).y >= 0.82:
+			if not is_near_water(rx, rz, 6.5) and normal_at(rx, rz).y >= 0.82 and _try_reserve_spot(b_occupied, adj_occupied, rx, rz, 4.5, 12.0, "rock"):
 				var rsc: float = rng.randf_range(0.62, 0.98)
 				var rgy: float = height_at(rx, rz)
 				var rmi := MeshInstance3D.new()
@@ -1603,12 +1662,12 @@ func _spawn_band(band_idx: int, immediate_trees: bool = false) -> void:
 
 	# 2c. HUGE Frutiger Aero Palm Trees + Biome-Specific Real .glb Props (Desert Cacti, Alpine Ice Crystals, Beach Umbrellas!)
 	if zone_b == 0 or zone_b == 1:
-		_spawn_palms_band(root, d_start, d_end, zone_b, b_lagoons, rng)
-		_spawn_beach_umbrellas_band(root, d_start, d_end, b_lagoons, rng)
+		_spawn_palms_band(root, d_start, d_end, zone_b, b_lagoons, b_occupied, adj_occupied, rng)
+		_spawn_beach_umbrellas_band(root, d_start, d_end, b_lagoons, b_occupied, adj_occupied, rng)
 	elif is_desert_band:
-		_spawn_desert_cacti_band(root, d_start, d_end, b_trunks, clear_zones, rng)
+		_spawn_desert_cacti_band(root, d_start, d_end, b_trunks, b_occupied, adj_occupied, clear_zones, rng)
 	elif zone_b == 3:
-		_spawn_alpine_crystals_band(root, d_start, d_end, b_trunks, clear_zones, rng)
+		_spawn_alpine_crystals_band(root, d_start, d_end, b_trunks, b_occupied, adj_occupied, clear_zones, rng)
 
 	# 2d. Multi-Petal Wildflowers, Coastal Ferns & Rare Sunlit Sunflowers (0 in Crystal Alpine & Golden Desert!)
 	if zone_b != 3 and not is_desert_band:
@@ -1622,6 +1681,9 @@ func _spawn_band(band_idx: int, immediate_trees: bool = false) -> void:
 	while rd < d_end - 40.0:
 		var rcx: float = center_x(rd) + rng.randf_range(-9.0, 9.0)
 		var rcz: float = -rd
+		if not _try_reserve_spot(b_occupied, adj_occupied, rcx, rcz, 5.0, 10.0, "ring"):
+			rd += rng.randf_range(130.0, 175.0)
+			continue
 		var rcy: float = surface_height_at(rcx, rcz) + rng.randf_range(3.6, 6.2)
 		var torus := TorusMesh.new()
 		torus.inner_radius = 2.6
@@ -1680,6 +1742,8 @@ func _spawn_band(band_idx: int, immediate_trees: bool = false) -> void:
 		"rings": b_rings,
 		"coins": b_coins,
 		"dash_pickups": b_dash_pickups,
+		"sky_rails": b_sky_rails,
+		"occupied": b_occupied,
 	}
 
 func _spawn_milestone_gate(parent: Node3D, gate_d: float) -> void:
@@ -2071,7 +2135,7 @@ func _spawn_root_ramp_tree(parent: Node3D, pos: Vector3, b_rideables: Array[Dict
 	})
 
 
-func _spawn_palms_band(parent: Node3D, d_start: float, d_end: float, zone_b: int, b_lagoons: Array[Dictionary], rng: RandomNumberGenerator) -> void:
+func _spawn_palms_band(parent: Node3D, d_start: float, d_end: float, zone_b: int, b_lagoons: Array[Dictionary], occupied: Array[Dictionary], adj_occupied: Array[Dictionary], rng: RandomNumberGenerator) -> void:
 	# Smart spawning via MultiMeshInstance3D:
 	# - Aero Meadow (zone 0): ONLY on sandy riverbanks right beside rivers (NEVER on dry hillcrests!)
 	# - Tropical Atoll (zone 1): riverbanks + sunlit coastal flanks clear of the main downhill racing line!
@@ -2105,7 +2169,7 @@ func _spawn_palms_band(parent: Node3D, d_start: float, d_end: float, zone_b: int
 				var px2: float = center_x(pd0) + pside * rng.randf_range(15.5, 32.0)
 				var pz2: float = -pd0 + rng.randf_range(-8.0, 8.0)
 				var py2: float = height_at(px2, pz2)
-				if not is_in_water(px2, py2, pz2) and normal_at(px2, pz2).y >= 0.74:
+				if not is_in_water(px2, py2, pz2) and normal_at(px2, pz2).y >= 0.74 and _try_reserve_spot(occupied, adj_occupied, px2, pz2, 5.0, 12.0, "palm"):
 					var sc2: float = rng.randf_range(3.40, 4.60)
 					var yaw2: float = rng.randf_range(0.0, TAU)
 					xforms.append(Transform3D(Basis(Vector3.UP, yaw2).scaled(Vector3.ONE * sc2), Vector3(px2, py2 - 0.18, pz2)))
@@ -2917,7 +2981,7 @@ func _spawn_rare_dash_pickup(parent: Node3D, bx: float, by: float, bz: float, b_
 
 	b_dash_pickups.append({"node": holder, "base_y": by, "collected": false})
 
-func _spawn_flow_sequence(parent: Node3D, band_idx: int, d_start: float, d_end: float, is_desert_band: bool, b_rideables: Array[Dictionary], b_dash_pickups: Array[Dictionary], clear_zones: Array[Vector2], rng: RandomNumberGenerator) -> void:
+func _spawn_flow_sequence(parent: Node3D, band_idx: int, d_start: float, d_end: float, is_desert_band: bool, b_rideables: Array[Dictionary], b_dash_pickups: Array[Dictionary], occupied: Array[Dictionary], adj_occupied: Array[Dictionary], clear_zones: Array[Vector2], rng: RandomNumberGenerator) -> void:
 	# Clean Hand-Authored Flow Sequence Director: 1 intentional monumental sequence per 240m band with generous breathing room!
 	var seq_type: int = band_idx % 4
 	var lane_shift: float = rng.randf_range(-8.0, 8.0)
@@ -2930,9 +2994,9 @@ func _spawn_flow_sequence(parent: Node3D, band_idx: int, d_start: float, d_end: 
 			var x1: float = center_x(d1) + lane_shift
 			var x2: float = center_x(d2) + lane_shift * 0.85
 			# Occasional blue aqua-glass ramp highlight (rare, ~75% fewer!)
-			if (band_idx % 8 == 0) and not is_near_water(x1, -d1, 14.0):
+			if (band_idx % 8 == 0) and not is_near_water(x1, -d1, 14.0) and _try_reserve_spot(occupied, adj_occupied, x1, -d1, 7.0, 14.0, "glass_ramp"):
 				_spawn_glass_ramp_at(parent, x1, -d1, 0.6, b_rideables)
-			if not is_near_water(x2, -d2, 14.0):
+			if not is_near_water(x2, -d2, 14.0) and _try_reserve_spot(occupied, adj_occupied, x2, -d2, 6.5, 14.0, "aero_dome"):
 				_spawn_aero_dome_at(parent, x2, -d2, 1.35, b_rideables)
 			clear_zones.append(Vector2(d1 - 36.0, d2 + 42.0))
 			# Rare Hydro-Dash collectible floating cleanly at the apex between ramp & dome!
@@ -2943,24 +3007,24 @@ func _spawn_flow_sequence(parent: Node3D, band_idx: int, d_start: float, d_end: 
 			var d_lm: float = d2 + 48.0
 			if d_lm < d_end - 12.0:
 				var x_lm: float = center_x(d_lm) + 20.0
-				if not is_near_water(x_lm, -d_lm, 16.0):
+				if not is_near_water(x_lm, -d_lm, 16.0) and _try_reserve_spot(occupied, adj_occupied, x_lm, -d_lm, 10.0, 16.0, "setpiece"):
 					_spawn_colossal_setpiece_at(parent, "duck" if not is_desert_band else "boombox", x_lm, -d_lm, b_rideables, rng)
 				if not is_desert_band and not _glb_palm_meshes.is_empty():
 					var x_pl: float = center_x(d2 + 24.0) - 18.0
-					if not is_near_water(x_pl, -(d2 + 24.0), 14.0):
+					if not is_near_water(x_pl, -(d2 + 24.0), 14.0) and _try_reserve_spot(occupied, adj_occupied, x_pl, -(d2 + 24.0), 6.5, 14.0, "giant_palm"):
 						_spawn_giant_arching_palm_at(parent, x_pl, -(d2 + 24.0), deg_to_rad(-10.0), 8.2, b_rideables, rng)
 	elif seq_type == 1:
 		# SEQUENCE 2: Colossal 36m Surfboard Sky-Vault!
 		var d1: float = maxf(76.0, d_start + 82.0)
 		var x1: float = center_x(d1) + lane_shift * 0.6
-		if not is_near_water(x1, -d1, 16.0):
+		if not is_near_water(x1, -d1, 16.0) and _try_reserve_spot(occupied, adj_occupied, x1, -d1, 10.5, 16.0, "surfboard"):
 			_spawn_colossal_setpiece_at(parent, "surfboard", x1, -d1, b_rideables, rng)
 		clear_zones.append(Vector2(d1 - 40.0, d1 + 96.0))
 		# Optional scenic colossal landmark framing the outer vista (~26m off-center)
 		var d_bg: float = d_start + 178.0
 		var side_bg: float = 1.0 if (band_idx % 2 == 0) else -1.0
 		var x_bg: float = center_x(d_bg) + side_bg * 24.0
-		if not is_near_water(x_bg, -d_bg, 18.0):
+		if not is_near_water(x_bg, -d_bg, 18.0) and _try_reserve_spot(occupied, adj_occupied, x_bg, -d_bg, 9.5, 16.0, "setpiece"):
 			_spawn_colossal_setpiece_at(parent, "beachball" if not is_desert_band else "crt", x_bg, -d_bg, b_rideables, rng)
 	elif seq_type == 2:
 		# SEQUENCE 3: Giant Arching Rideable Palm Glide Line (2-3 sweeping 28m palms -> Bounce Dome!)
@@ -2995,11 +3059,11 @@ func _spawn_flow_sequence(parent: Node3D, band_idx: int, d_start: float, d_end: 
 		# Natural hill crest launch into the colossal landmark (no extra blue ramp spam!)
 		var sp_pool: Array[String] = ["beachball", "duck", "boombox", "crt"]
 		var sp_key: String = sp_pool[(band_idx / 4) % sp_pool.size()]
-		if not is_near_water(x2, -d2, 16.0):
+		if not is_near_water(x2, -d2, 16.0) and _try_reserve_spot(occupied, adj_occupied, x2, -d2, 10.0, 16.0, "setpiece"):
 			_spawn_colossal_setpiece_at(parent, sp_key, x2, -d2, b_rideables, rng)
 		clear_zones.append(Vector2(d1 - 36.0, d2 + 44.0))
 
-func _spawn_desert_cacti_band(parent: Node3D, d_start: float, d_end: float, b_trunks: Array[Dictionary], clear_zones: Array[Vector2], rng: RandomNumberGenerator) -> void:
+func _spawn_desert_cacti_band(parent: Node3D, d_start: float, d_end: float, b_trunks: Array[Dictionary], occupied: Array[Dictionary], adj_occupied: Array[Dictionary], clear_zones: Array[Vector2], rng: RandomNumberGenerator) -> void:
 	if _glb_cactus_meshes.is_empty():
 		return
 	var cd: float = maxf(54.0, d_start + 16.0)
@@ -3015,6 +3079,8 @@ func _spawn_desert_cacti_band(parent: Node3D, d_start: float, d_end: float, b_tr
 			var px: float = cx + off
 			var pz: float = -cd + rng.randf_range(-8.0, 8.0)
 			if normal_at(px, pz).y < 0.72:
+				continue
+			if not _try_reserve_spot(occupied, adj_occupied, px, pz, 4.5, 12.0, "cactus"):
 				continue
 			var py: float = height_at(px, pz)
 			var ci: int = rng.randi() % _glb_cactus_meshes.size()
@@ -3039,7 +3105,7 @@ func _spawn_desert_cacti_band(parent: Node3D, d_start: float, d_end: float, b_tr
 			})
 		cd += rng.randf_range(28.0, 42.0)
 
-func _spawn_alpine_crystals_band(parent: Node3D, d_start: float, d_end: float, b_trunks: Array[Dictionary], clear_zones: Array[Vector2], rng: RandomNumberGenerator) -> void:
+func _spawn_alpine_crystals_band(parent: Node3D, d_start: float, d_end: float, b_trunks: Array[Dictionary], occupied: Array[Dictionary], adj_occupied: Array[Dictionary], clear_zones: Array[Vector2], rng: RandomNumberGenerator) -> void:
 	if _glb_ice_crystal_mesh == null:
 		return
 	var cd: float = maxf(54.0, d_start + 18.0)
@@ -3048,7 +3114,7 @@ func _spawn_alpine_crystals_band(parent: Node3D, d_start: float, d_end: float, b
 		var side: float = -1.0 if rng.randf() < 0.5 else 1.0
 		var px: float = cx + side * rng.randf_range(16.0, 38.0)
 		var pz: float = -cd + rng.randf_range(-8.0, 8.0)
-		if not is_near_water(px, pz, 10.0) and normal_at(px, pz).y >= 0.72:
+		if not is_near_water(px, pz, 10.0) and normal_at(px, pz).y >= 0.72 and _try_reserve_spot(occupied, adj_occupied, px, pz, 5.0, 12.0, "ice_crystal"):
 			var py: float = height_at(px, pz)
 			var sc: float = rng.randf_range(95.0, 145.0)
 			var cmi := MeshInstance3D.new()
@@ -3068,7 +3134,7 @@ func _spawn_alpine_crystals_band(parent: Node3D, d_start: float, d_end: float, b
 			})
 		cd += rng.randf_range(34.0, 52.0)
 
-func _spawn_beach_umbrellas_band(parent: Node3D, d_start: float, d_end: float, lagoons: Array[Dictionary], rng: RandomNumberGenerator) -> void:
+func _spawn_beach_umbrellas_band(parent: Node3D, d_start: float, d_end: float, lagoons: Array[Dictionary], occupied: Array[Dictionary], adj_occupied: Array[Dictionary], rng: RandomNumberGenerator) -> void:
 	if _glb_umbrella_scene == null:
 		return
 	for r in lagoons:
@@ -3079,9 +3145,233 @@ func _spawn_beach_umbrellas_band(parent: Node3D, d_start: float, d_end: float, l
 			var ux: float = rcx + side * rng.randf_range(16.0, 32.0)
 			var uz: float = z0 + hw + rng.randf_range(4.0, 8.5)
 			var uy: float = height_at(ux, uz)
-			if not is_in_water(ux, uy, uz):
+			if not is_in_water(ux, uy, uz) and _try_reserve_spot(occupied, adj_occupied, ux, uz, 4.5, 10.0, "umbrella"):
 				var inst := _glb_umbrella_scene.instantiate()
 				inst.position = Vector3(ux, uy + 1.8, uz)
 				inst.rotation = Vector3(deg_to_rad(rng.randf_range(-8.0, 8.0)), rng.randf_range(0.0, TAU), deg_to_rad(rng.randf_range(-8.0, 8.0)))
 				inst.scale = Vector3.ONE * 6.5
 				parent.add_child(inst)
+
+# ==============================================================================
+# v0.11.3: COLOSSAL HASTE-STYLE SKY-HIGH LONG TRAVERSAL RAILS (175-225m long, 18-38m high!)
+# ==============================================================================
+
+func _ensure_sky_rail_materials() -> void:
+	if _rail_bark_mat == null:
+		_rail_bark_mat = StandardMaterial3D.new()
+		_rail_bark_mat.albedo_color = Color(0.54, 0.34, 0.20)
+		_rail_bark_mat.roughness = 0.20
+		_rail_bark_mat.metallic_specular = 0.85
+		_rail_bark_mat.clearcoat_enabled = true
+		_rail_bark_mat.clearcoat = 0.95
+		_rail_bark_mat.clearcoat_roughness = 0.08
+		_rail_bark_mat.rim_enabled = true
+		_rail_bark_mat.rim = 0.38
+		_rail_bark_mat.normal_enabled = true
+		_rail_bark_mat.normal_texture = _get_wet_droplet_normal_tex()
+		_rail_bark_mat.normal_scale = 0.35
+		_rail_bark_mat.uv1_scale = Vector3(2.0, 18.0, 1.0)
+	if _rail_ice_mat == null:
+		_rail_ice_mat = StandardMaterial3D.new()
+		_rail_ice_mat.albedo_color = Color(0.42, 0.92, 1.0, 0.86)
+		_rail_ice_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_rail_ice_mat.roughness = 0.08
+		_rail_ice_mat.metallic_specular = 0.96
+		_rail_ice_mat.clearcoat_enabled = true
+		_rail_ice_mat.clearcoat = 1.0
+		_rail_ice_mat.clearcoat_roughness = 0.05
+		_rail_ice_mat.emission_enabled = true
+		_rail_ice_mat.emission = Color(0.24, 0.86, 1.0)
+		_rail_ice_mat.emission_energy_multiplier = 0.55
+	if _rail_spine_mat == null:
+		_rail_spine_mat = StandardMaterial3D.new()
+		_rail_spine_mat.albedo_color = Color(0.84, 1.0, 1.0)
+		_rail_spine_mat.emission_enabled = true
+		_rail_spine_mat.emission = Color(0.32, 0.98, 1.0)
+		_rail_spine_mat.emission_energy_multiplier = 1.25
+		_rail_spine_mat.roughness = 0.08
+
+func _spawn_colossal_sky_rail(parent: Node3D, band_idx: int, d_start: float, zone_b: int, b_sky_rails: Array[Dictionary], occupied: Array[Dictionary], adj_occupied: Array[Dictionary], clear_zones: Array[Vector2], rng: RandomNumberGenerator) -> void:
+	_ensure_sky_rail_materials()
+	var is_alpine: bool = (zone_b == 3)
+	var is_desert: bool = (zone_b == DESERT_BIOME_IDX)
+	var rail_len: float = rng.randf_range(175.0, 215.0)
+	var d_entry: float = maxf(68.0, d_start + 38.0)
+	var d_exit: float = d_entry + rail_len
+	var side_dir: float = -1.0 if ((band_idx / 2) % 2 == 0) else 1.0
+	var peak_lift: float = rng.randf_range(24.0, 36.0)
+
+	# Sample smooth grand sweeping 3D sky-arch spline (44 segments)
+	var segs: int = 44
+	var pts := PackedVector3Array()
+	var tangs := PackedVector3Array()
+	pts.resize(segs + 1)
+	tangs.resize(segs + 1)
+	var max_above_ground: float = 0.0
+
+	for i in range(segs + 1):
+		var t: float = float(i) / float(segs)
+		var di: float = lerpf(d_entry, d_exit, t)
+		# Graceful sweeping S-curve high over the rolling valley
+		var lat_arc: float = side_dir * (sin(t * PI) * 15.0 - 4.0)
+		var wx: float = center_x(di) + lat_arc
+		var wz: float = -di
+		var gy: float = height_at(wx, wz)
+		# Starts smoothly near ground (+1.6m) for effortless entry, soars 24-36m high, finishes with grand upward launch lip!
+		var arch: float = pow(sin(t * PI * 0.74), 0.92) * peak_lift + t * 8.0
+		var wy: float = gy + 1.6 + arch
+		if (wy - gy) > max_above_ground:
+			max_above_ground = wy - gy
+		pts[i] = Vector3(wx, wy, wz)
+
+	for i in range(segs + 1):
+		var prev_i: int = maxi(0, i - 1)
+		var next_i: int = mini(segs, i + 1)
+		var tg: Vector3 = (pts[next_i] - pts[prev_i]).normalized()
+		tangs[i] = tg
+
+	# Reserve entry & exit ground footprints in occupied registry so nothing crowds the rail!
+	_try_reserve_spot(occupied, adj_occupied, pts[0].x, pts[0].z, 8.0, 12.0, "sky_rail_entry")
+	_try_reserve_spot(occupied, adj_occupied, pts[segs].x, pts[segs].z, 9.0, 12.0, "sky_rail_exit")
+	clear_zones.append(Vector2(d_entry - 20.0, d_entry + 28.0))
+
+	# Build sleek wet-glossy tapered colossal trunk / aurora crystal tube mesh + glowing top guide spine!
+	var st_body := SurfaceTool.new()
+	st_body.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_spine := SurfaceTool.new()
+	st_spine.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var sides: int = 10
+	var ring_v: Array = []
+
+	for i in range(segs + 1):
+		var t: float = float(i) / float(segs)
+		var p: Vector3 = pts[i]
+		var fwd: Vector3 = tangs[i]
+		var right_v: Vector3 = fwd.cross(Vector3.UP)
+		if right_v.length_squared() < 0.001:
+			right_v = Vector3.RIGHT
+		else:
+			right_v = right_v.normalized()
+		var up_v: Vector3 = right_v.cross(fwd).normalized()
+		# Subtle organic palm-bark rings on trunk
+		var bark_ring: float = 1.0 + (0.06 * sin(t * TAU * 28.0) if not is_alpine else 0.0)
+		var rad: float = lerpf(1.42, 0.92, t) * bark_ring
+		var row: Array[Vector3] = []
+		for k in range(sides + 1):
+			var ang: float = float(k) / float(sides) * TAU
+			var offset: Vector3 = (right_v * cos(ang) + up_v * sin(ang)) * rad
+			row.append(p + offset)
+		ring_v.append({"row": row, "p": p, "r": right_v, "u": up_v, "rad": rad, "t": t})
+
+	for i in range(segs):
+		var r0: Array = ring_v[i]["row"]
+		var r1: Array = ring_v[i + 1]["row"]
+		var t0: float = float(ring_v[i]["t"])
+		var t1: float = float(ring_v[i + 1]["t"])
+		for k in range(sides):
+			var u0: float = float(k) / float(sides)
+			var u1: float = float(k + 1) / float(sides)
+			var a: Vector3 = r0[k]
+			var b: Vector3 = r0[k + 1]
+			var c: Vector3 = r1[k + 1]
+			var d: Vector3 = r1[k]
+			st_body.set_uv(Vector2(u0, t0)); st_body.add_vertex(a)
+			st_body.set_uv(Vector2(u1, t0)); st_body.add_vertex(b)
+			st_body.set_uv(Vector2(u1, t1)); st_body.add_vertex(c)
+			st_body.set_uv(Vector2(u0, t0)); st_body.add_vertex(a)
+			st_body.set_uv(Vector2(u1, t1)); st_body.add_vertex(c)
+			st_body.set_uv(Vector2(u0, t1)); st_body.add_vertex(d)
+
+		# Bright glowing aqua-gold rail guide ribbon along the top spine!
+		var p0: Vector3 = ring_v[i]["p"] + (ring_v[i]["u"] as Vector3) * (float(ring_v[i]["rad"]) + 0.08)
+		var p1: Vector3 = ring_v[i + 1]["p"] + (ring_v[i + 1]["u"] as Vector3) * (float(ring_v[i + 1]["rad"]) + 0.08)
+		var rv0: Vector3 = (ring_v[i]["r"] as Vector3) * 0.42
+		var rv1: Vector3 = (ring_v[i + 1]["r"] as Vector3) * 0.42
+		st_spine.set_uv(Vector2(0.0, t0)); st_spine.add_vertex(p0 - rv0)
+		st_spine.set_uv(Vector2(1.0, t0)); st_spine.add_vertex(p0 + rv0)
+		st_spine.set_uv(Vector2(1.0, t1)); st_spine.add_vertex(p1 + rv1)
+		st_spine.set_uv(Vector2(0.0, t0)); st_spine.add_vertex(p0 - rv0)
+		st_spine.set_uv(Vector2(1.0, t1)); st_spine.add_vertex(p1 + rv1)
+		st_spine.set_uv(Vector2(0.0, t1)); st_spine.add_vertex(p1 - rv1)
+
+	st_body.generate_normals()
+	var body_mi := MeshInstance3D.new()
+	body_mi.mesh = st_body.commit()
+	body_mi.material_override = _rail_ice_mat if is_alpine else _rail_bark_mat
+	body_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	body_mi.visibility_range_end = 640.0
+	parent.add_child(body_mi)
+
+	st_spine.generate_normals()
+	var spine_mi := MeshInstance3D.new()
+	spine_mi.mesh = st_spine.commit()
+	spine_mi.material_override = _rail_spine_mat
+	spine_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	spine_mi.visibility_range_end = 640.0
+	parent.add_child(spine_mi)
+
+	# Crown the soaring far tip with a COLOSSAL real CC0 .glb palm crown (or gleaming alpine ice crystal)!
+	var tip_pos: Vector3 = pts[segs]
+	if is_alpine and _glb_ice_crystal_mesh != null:
+		var cmi := MeshInstance3D.new()
+		cmi.mesh = _glb_ice_crystal_mesh
+		cmi.position = tip_pos + Vector3(0.0, -1.5, 0.0)
+		cmi.scale = Vector3.ONE * 160.0
+		cmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		cmi.visibility_range_end = 640.0
+		parent.add_child(cmi)
+	elif not _glb_palm_meshes.is_empty():
+		var crown_mi := MeshInstance3D.new()
+		crown_mi.mesh = _glb_palm_meshes[band_idx % _glb_palm_meshes.size()]
+		# Tuck the real GLB palm's frond crown right onto the soaring rail tip!
+		crown_mi.position = tip_pos + Vector3(0.0, -34.0, 4.0)
+		crown_mi.rotation = Vector3(deg_to_rad(-14.0), rng.randf_range(0.0, TAU), 0.0)
+		crown_mi.scale = Vector3.ONE * 8.4
+		crown_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		crown_mi.visibility_range_end = 640.0
+		parent.add_child(crown_mi)
+
+	b_sky_rails.append({
+		"points": pts,
+		"tangents": tangs,
+		"z_start": pts[0].z,
+		"z_end": pts[segs].z,
+		"length_m": rail_len,
+		"max_height_m": max_above_ground,
+		"kind": "aurora_rail" if is_alpine else ("oasis_rail" if is_desert else "palm_rail"),
+	})
+
+func query_sky_rail(pos: Vector3) -> Dictionary:
+	# Generous magnetic catch-zone (~4.8m horizontal, ~4.6m vertical) onto ANY segment of a colossal sky-rail!
+	for rail in sky_rails:
+		var zs: float = float(rail["z_start"])
+		var ze: float = float(rail["z_end"])
+		if pos.z > zs + 5.0 or pos.z < ze - 5.0:
+			continue
+		var pts: PackedVector3Array = rail["points"]
+		var tangs: PackedVector3Array = rail["tangents"]
+		var n: int = pts.size()
+		var best_d2: float = 999999.0
+		var best_i: int = -1
+		for i in range(n):
+			var p: Vector3 = pts[i]
+			var dz: float = pos.z - p.z
+			if absf(dz) > 10.0:
+				continue
+			var dx: float = pos.x - p.x
+			var dy: float = pos.y - p.y
+			if absf(dx) <= 4.8 and dy >= -3.6 and dy <= 5.2:
+				var d2: float = dx * dx + dy * dy + dz * dz
+				if d2 < best_d2:
+					best_d2 = d2
+					best_i = i
+		if best_i >= 0:
+			return {
+				"hit": true,
+				"rail": rail,
+				"seg_idx": best_i,
+				"pt": pts[best_i],
+				"tangent": tangs[best_i],
+				"t_frac": float(best_i) / float(maxi(1, n - 1)),
+			}
+	return {"hit": false}

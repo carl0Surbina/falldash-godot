@@ -195,6 +195,11 @@ var _coyote_timer: float = 0.0
 var _dash_cd: float = 0.0
 var _dash_items: int = 0
 var _lip_boost_window: float = 0.0
+var _on_rail: bool = false
+var _active_rail: Dictionary = {}
+var _rail_t: float = 0.0
+var _rail_cd: float = 0.0
+var _rail_spark_acc: float = 0.0
 var _air_dashes_left: int = 0
 var _attract_d: float = 0.0
 
@@ -570,6 +575,11 @@ func _begin_stage(stage_num: int) -> void:
 	_dash_cd = 0.0
 	_dash_items = 0
 	_lip_boost_window = 0.0
+	_on_rail = false
+	_active_rail = {}
+	_rail_t = 0.0
+	_rail_cd = 0.0
+	_rail_spark_acc = 0.0
 	hud.set_dash_item_count(0)
 	droplet.clear_desert_trail()
 	_invuln_timer = 0.0
@@ -741,7 +751,7 @@ func _update_gameplay(dt: float) -> void:
 		hud.show_toast("BEACH BALL PUNT!")
 
 	# Obstacle collision check (trees, cacti, ice crystals + solid rock/duck/boombox/CRT crashes): costs 1 heart!
-	if _invuln_timer <= 0.0:
+	if _invuln_timer <= 0.0 and not _on_rail:
 		var obs_hit: Dictionary = course.check_tree_trunk_hit(_pos)
 		if not bool(obs_hit.get("hit", false)):
 			obs_hit = course.check_boulder_crash(_pos, _vel.y)
@@ -907,6 +917,78 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 		droplet.trigger_boost_flash()
 		audio.play_glass_ramp()
 		hud.show_toast("LIP BOOST!")
+
+	if _rail_cd > 0.0:
+		_rail_cd = maxf(0.0, _rail_cd - dt)
+
+	# v0.11.3 Haste-style Colossal Sky-Rail grinding!
+	if _on_rail:
+		if slam_held:
+			# Cleanly dismount & dive off the sky-rail into a downslope for a massive PERFECT landing!
+			_on_rail = false
+			_active_rail = {}
+			_rail_cd = 0.45
+			_grounded = false
+			_slamming = true
+			_was_slamming_air = true
+			_prev_slam = true
+			_vel.y = SLAM_INITIAL_KICK
+			audio.play_dive()
+		else:
+			_speed = minf(74.0, _speed + 14.5 * dt)
+			var rlen: float = maxf(40.0, float(_active_rail.get("length_m", 190.0)))
+			_rail_t += (_speed * dt) / rlen
+			var pts: PackedVector3Array = _active_rail["points"]
+			var tangs: PackedVector3Array = _active_rail["tangents"]
+			if _rail_t >= 1.0 or pts.size() < 2:
+				# Soaring sky-high launch off the colossal palm crown!
+				_on_rail = false
+				_active_rail = {}
+				_rail_cd = 0.65
+				_grounded = false
+				_speed = minf(80.0, _speed + 10.0)
+				_vel = Vector3(_lat_vel * 0.35, 26.5, -_speed)
+				_fov_kick = minf(14.0, _fov_kick + 8.0)
+				_boost_flash_t = 1.0
+				droplet.trigger_boost_flash()
+				audio.play_aero_bounce()
+				hud.show_toast("SKY LAUNCH!")
+				return
+			var fidx: float = clampf(_rail_t * float(pts.size() - 1), 0.0, float(pts.size() - 1) - 0.001)
+			var i0: int = int(floor(fidx))
+			var frac: float = fidx - float(i0)
+			var rpt: Vector3 = pts[i0].lerp(pts[i0 + 1], frac)
+			var rtg: Vector3 = tangs[i0].lerp(tangs[i0 + 1], frac).normalized()
+			_pos = _pos.lerp(rpt + Vector3(0.0, 1.35, 0.0), minf(1.0, dt * 28.0))
+			_vel = rtg * _speed
+			_lat_vel = _vel.x
+			_grounded = false
+			_air_time = 0.0
+			_slamming = false
+			_rail_spark_acc += dt
+			if _rail_spark_acc >= 0.14:
+				_rail_spark_acc = 0.0
+				droplet.trigger_boost_flash()
+			return
+	elif _rail_cd <= 0.0 and not slam_held:
+		var rh: Dictionary = course.query_sky_rail(_pos)
+		if bool(rh.get("hit", false)):
+			_on_rail = true
+			_active_rail = rh["rail"]
+			_rail_t = float(rh["t_frac"])
+			_speed = maxf(_speed, 36.0)
+			_fov_kick = minf(12.0, _fov_kick + 5.5)
+			_boost_flash_t = 0.85
+			droplet.trigger_boost_flash()
+			audio.play_glass_ramp()
+			var rk: String = str(_active_rail.get("kind", "palm_rail"))
+			if rk == "aurora_rail":
+				hud.show_toast("AURORA SKY RAIL!")
+			elif rk == "oasis_rail":
+				hud.show_toast("OASIS SKY RAIL!")
+			else:
+				hud.show_toast("PALM SKY RAIL!")
+			return
 
 	var target_lat: float = steer * STEER_MAX_LAT
 	var lat_rate: float = 16.5 if _grounded else 11.5
