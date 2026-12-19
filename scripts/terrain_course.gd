@@ -9,7 +9,8 @@ const STEP_Z: float = 3.0
 const CELLS_X: int = 72
 const CELLS_Z: int = 16
 const POOL_CHUNKS: int = 12
-const GRASS_TUFTS_PER_CHUNK: int = 1800
+const GRASS_TUFTS_PER_CHUNK: int = 5400
+const GRASS_HEIGHT_MULT: float = 1.5
 
 const FAR_CHUNK_LEN: float = 72.0
 const FAR_STEP_X: float = 8.0
@@ -1024,11 +1025,13 @@ func _compute_near_chunk_data(chunk_idx: int, gen: int) -> Dictionary:
 	rng.seed = stage_seed + chunk_idx * 1009 + 77
 	var grass_buf := PackedFloat32Array()
 	grass_buf.resize(GRASS_TUFTS_PER_CHUNK * 12)
+	var first_tuft := Vector3.ZERO
 	var count: int = 0
-	# Tight jittered uniform grid (50 x 32 = 1600 slots across +-38m x 48m) -> ZERO clumpy polka-dots or bare patches!
-	var gx_n: int = 50
+	# v0.10.1: grass now spans the FULL near-terrain width (72 cells x 3 m = 216 m) so drifting far
+	# sideways never reveals bare flat grass. Same ~1.36 m jittered grid spacing as before.
+	var span_x: float = float(CELLS_X) * STEP_X - 2.0
+	var gx_n: int = int(round(span_x / 1.36))
 	var gz_n: int = 36
-	var span_x: float = 68.0
 	var dx_cell: float = span_x / float(gx_n)
 	var dz_cell: float = CHUNK_LEN / float(gz_n)
 	for iz_g in range(gz_n):
@@ -1056,7 +1059,14 @@ func _compute_near_chunk_data(chunk_idx: int, gen: int) -> Dictionary:
 
 			var max_mask: float = maxf(maxf(l_mask[v00], l_mask[v10]), maxf(l_mask[v01], l_mask[v11]))
 			var min_rel: float = minf(minf(l_rel[v00], l_rel[v10]), minf(l_rel[v01], l_rel[v11]))
-			if max_mask > 0.01 or min_rel < 2.2:
+			# v0.10.1: exclude tufts only where the ground actually LOOKS like sand (same sand_zone
+			# formula as frutiger_grass.gdshader), so grass tufts grow right up to the sandy beach edge
+			# and everywhere the ground texture is grass.
+			var sand_vis: float = 0.0
+			for vi_c: int in [v00, v10, v01, v11]:
+				var sv: float = l_mask[vi_c] * (1.0 - smoothstep(0.85, 2.55, l_rel[vi_c]))
+				sand_vis = maxf(sand_vis, sv)
+			if sand_vis > 0.10:
 				continue
 			var n0: Vector3 = norms[v00].lerp(norms[v10], tx)
 			var n1: Vector3 = norms[v01].lerp(norms[v11], tx)
@@ -1068,7 +1078,8 @@ func _compute_near_chunk_data(chunk_idx: int, gen: int) -> Dictionary:
 			var patch_wave: float = sin(wx * 0.085 + wz * 0.062) * cos(wx * 0.051 - wz * 0.093)
 			var patch_01: float = clampf(patch_wave * 0.5 + 0.5, 0.0, 1.0)
 			var sc_xz: float = rng.randf_range(0.95, 1.42)
-			var sc_y: float = lerpf(0.74, 1.58, patch_01) * rng.randf_range(0.90, 1.10)
+			# v0.10.1: ~1.5x taller overall, keeping organic height-patch variation.
+			var sc_y: float = lerpf(0.74, 1.58, patch_01) * rng.randf_range(0.90, 1.10) * GRASS_HEIGHT_MULT
 			# Align tuft +Y to EXACT terrain surface normal so roots match terrain lighting 100% invisibly!
 			var ref_v := Vector3(cos(yaw), 0.0, sin(yaw))
 			var bx: Vector3 = ref_v.cross(sn).normalized() * sc_xz
@@ -1078,7 +1089,20 @@ func _compute_near_chunk_data(chunk_idx: int, gen: int) -> Dictionary:
 			grass_buf[bi + 0] = bx.x; grass_buf[bi + 1] = by.x; grass_buf[bi + 2] = bz.x; grass_buf[bi + 3] = wx
 			grass_buf[bi + 4] = bx.y; grass_buf[bi + 5] = by.y; grass_buf[bi + 6] = bz.y; grass_buf[bi + 7] = wy
 			grass_buf[bi + 8] = bx.z; grass_buf[bi + 9] = by.z; grass_buf[bi + 10] = bz.z; grass_buf[bi + 11] = wz
+			if count == 0:
+				first_tuft = Vector3(wx, wy, wz)
 			count += 1
+
+	# v0.10.1: park unused slots (zero-scale, invisible) at the first real tuft instead of the
+	# world origin, so the MultiMesh AABB stays tight to this chunk. Otherwise partial chunks
+	# (riverbanks / beaches) got an AABB stretched to z=0 and the 138 m visibility range culled
+	# all their grass, leaving bare banks.
+	if count > 0 and count < GRASS_TUFTS_PER_CHUNK:
+		for ui: int in range(count, GRASS_TUFTS_PER_CHUNK):
+			var ub: int = ui * 12
+			grass_buf[ub + 3] = first_tuft.x
+			grass_buf[ub + 7] = first_tuft.y
+			grass_buf[ub + 11] = first_tuft.z
 
 	return {
 		"index": chunk_idx,
@@ -1154,6 +1178,14 @@ func _commit_near_chunk(slot: Dictionary, data: Dictionary) -> void:
 	mm.buffer = data["grass_buf"]
 	var cnt: int = int(data["grass_count"])
 	mm.visible_instance_count = cnt
+	# v0.10.1: unused buffer slots are identity/zero transforms at the world origin, which
+	# stretched the MultiMesh AABB toward z=0 on partial chunks (riverbanks!). The
+	# visibility_range_end (138 m) then culled ALL grass on those chunks far from the origin,
+	# leaving bare riverbank/beach edges. Pin the AABB to this chunk's terrain bounds instead.
+	var cab: AABB = mesh.get_aabb()
+	cab = cab.grow(4.0)
+	cab.size.y += 6.0
+	g_mmi.custom_aabb = cab
 	slot["grass_count"] = cnt
 	slot["index"] = int(data["index"])
 

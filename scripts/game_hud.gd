@@ -30,6 +30,7 @@ var dash_pressed: bool = false
 var tilt_sensitivity: float = 1.25
 var control_mode: String = "tilt" # "tilt" or "drag"
 var invert_tilt: bool = false
+var tilt_enabled: bool = true # v0.10.1: persisted; OFF -> Bubble-Fish virtual joystick
 
 var _tilt_neutral_x: float = 0.0
 var _tilt_smooth_x: float = 0.0
@@ -109,6 +110,8 @@ var _gameover_overlay: Control
 var _gameover_sub_lbl: Label
 
 var _tutorial_panel: TutorialPanel
+var _joystick: BubbleFishJoystick
+var _tilt_panel: PanelContainer
 
 const FISH_LIST := [
 	{"id": "gary", "name": "Gary", "sub": "Classic Goldfish", "col": Color(1.00, 0.48, 0.10)},
@@ -128,9 +131,10 @@ const FISH_LIST := [
 static func compute_tilt_steer(sensor_vec: Vector3, neutral_x: float, sensitivity: float, invert: bool = false) -> float:
 	if sensor_vec.length_squared() < 0.05:
 		return 0.0
-	# On Android portrait (ROTATION_0), tilting the phone RIGHT makes sensor.x NEGATIVE,
-	# and tilting LEFT makes sensor.x POSITIVE -> negate so right-tilt steers RIGHT (+1)!
-	var norm_x: float = -(sensor_vec.x / 9.81) - neutral_x
+	# v0.10.1: Carlos tested v0.10.0 on his Nothing Phone 3a — tilting RIGHT steered LEFT.
+	# Default sign flipped: tilting the phone RIGHT now steers RIGHT (+), LEFT steers LEFT (-).
+	# "Invert Tilt" still flips on top of this new default.
+	var norm_x: float = (sensor_vec.x / 9.81) - neutral_x
 	if invert:
 		norm_x = -norm_x
 	var deadzone: float = 0.045
@@ -604,6 +608,7 @@ func _build_ui() -> void:
 	_build_perk_overlay()
 	_build_pause_overlay()
 	_build_gameover_overlay()
+	_build_joystick()
 
 	_tutorial_panel = TutorialPanel.new()
 	_tutorial_panel.visible = false
@@ -790,6 +795,7 @@ func _build_fish_modal() -> void:
 
 func set_selected_fish(fid: String) -> void:
 	_selected_fish = fid
+	_refresh_joystick_fish()
 	for f in FISH_LIST:
 		if str(f["id"]) == fid and _title_fish_pill_lbl:
 			_title_fish_pill_lbl.text = "%s · %s" % [str(f["name"]).to_upper(), str(f["sub"])]
@@ -883,10 +889,9 @@ func _build_pause_overlay() -> void:
 	vb.add_child(res_btn)
 
 	# Control Mode toggle (TILT / TOUCH DRAG)
-	_mode_btn = _make_gloss_button("CONTROLS: TILT", false, 58.0, 20)
+	_mode_btn = _make_gloss_button("TILT CONTROLS: ON", true, 58.0, 20)
 	_mode_btn.pressed.connect(func() -> void:
-		control_mode = "drag" if control_mode == "tilt" else "tilt"
-		_refresh_control_labels()
+		set_tilt_enabled(not tilt_enabled)
 		control_settings_changed.emit()
 	)
 	vb.add_child(_mode_btn)
@@ -900,6 +905,7 @@ func _build_pause_overlay() -> void:
 	tp_st.set_corner_radius_all(18)
 	tp_st.set_content_margin_all(12)
 	tilt_panel.add_theme_stylebox_override("panel", tp_st)
+	_tilt_panel = tilt_panel
 	vb.add_child(tilt_panel)
 
 	var tv := VBoxContainer.new()
@@ -1022,15 +1028,66 @@ func _build_gameover_overlay() -> void:
 
 func _refresh_control_labels() -> void:
 	if _mode_btn:
-		_mode_btn.text = "CONTROLS: TILT" if control_mode == "tilt" else "CONTROLS: TOUCH DRAG"
+		_mode_btn.text = "TILT CONTROLS: ON" if tilt_enabled else "TILT CONTROLS: OFF"
 	if _invert_btn:
 		_invert_btn.text = "INVERT: ON" if invert_tilt else "INVERT: OFF"
+	# Dim tilt-only controls while tilt is OFF (joystick mode)
+	if _tilt_panel:
+		_tilt_panel.modulate = Color(1, 1, 1, 1) if tilt_enabled else Color(1, 1, 1, 0.38)
+	if _invert_btn:
+		_invert_btn.disabled = not tilt_enabled
+	_update_joystick_visibility()
+
+
+func set_tilt_enabled(on: bool) -> void:
+	tilt_enabled = on
+	control_mode = "tilt" if on else "joystick"
+	if _joystick:
+		_joystick.reset_stick()
+	steer_value = 0.0
+	drop_held = false
+	_refresh_control_labels()
 
 
 func set_control_settings(mode: String, inv: bool) -> void:
-	control_mode = "drag" if mode == "drag" else "tilt"
 	invert_tilt = inv
-	_refresh_control_labels()
+	set_tilt_enabled(mode == "tilt")
+
+
+func _update_joystick_visibility() -> void:
+	if _joystick:
+		var show: bool = (not tilt_enabled) and _is_playing and _hud_root != null and _hud_root.visible
+		_joystick.visible = show
+		if not show:
+			_joystick.reset_stick()
+
+
+func _build_joystick() -> void:
+	_joystick = BubbleFishJoystick.new()
+	_joystick.name = "BubbleFishJoystick"
+	_joystick.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_joystick.anchor_left = 0.5
+	_joystick.anchor_right = 0.5
+	_joystick.anchor_top = 1.0
+	_joystick.anchor_bottom = 1.0
+	_joystick.offset_left = -95.0
+	_joystick.offset_right = 95.0
+	_joystick.offset_top = -192.0
+	_joystick.offset_bottom = -2.0
+	_joystick.visible = false
+	_joystick.dash_flicked.connect(func() -> void: dash_pressed = true)
+	add_child(_joystick)
+	_refresh_joystick_fish()
+
+
+func _refresh_joystick_fish() -> void:
+	if _joystick == null:
+		return
+	for f in FISH_LIST:
+		if str(f["id"]) == _selected_fish:
+			_joystick.set_fish(f["col"], str(f["id"]) == "black_moor")
+			return
+	_joystick.set_fish(Color(1.0, 0.48, 0.10), false)
 
 
 func _read_tilt_sensor() -> Vector3:
@@ -1046,7 +1103,7 @@ func calibrate_tilt(manual: bool = false) -> void:
 	if manual:
 		var s: Vector3 = _read_tilt_sensor()
 		if s.length_squared() > 0.05:
-			_tilt_neutral_x = -(s.x / 9.81)
+			_tilt_neutral_x = (s.x / 9.81)
 		else:
 			_tilt_neutral_x = 0.0
 	else:
@@ -1064,6 +1121,7 @@ func set_tilt_sensitivity(v: float) -> void:
 func show_tutorial() -> void:
 	_is_playing = false
 	_reset_touches()
+	_update_joystick_visibility()
 	if _tutorial_panel:
 		_tutorial_panel.visible = true
 
@@ -1076,6 +1134,7 @@ func show_fish_modal() -> void:
 func show_title() -> void:
 	_is_playing = false
 	_reset_touches()
+	_update_joystick_visibility()
 	_hud_root.visible = false
 	_title_overlay.visible = true
 	_fish_modal.visible = false
@@ -1093,17 +1152,20 @@ func show_gameplay() -> void:
 	_pause_overlay.visible = false
 	_gameover_overlay.visible = false
 	_apply_safe_area()
+	_update_joystick_visibility()
 
 
 func show_pause() -> void:
 	_is_playing = false
 	_reset_touches()
+	_update_joystick_visibility()
 	_pause_overlay.visible = true
 
 
 func show_gameover(stage_num: int, coins: int, dist_m: int) -> void:
 	_is_playing = false
 	_reset_touches()
+	_update_joystick_visibility()
 	_hud_root.visible = false
 	_gameover_sub_lbl.text = "Zone %02d · %d m · %d Bubbles" % [stage_num, dist_m, coins]
 	_gameover_overlay.visible = true
@@ -1152,6 +1214,7 @@ func _rarity_style(rar: String) -> Dictionary:
 func show_perks(stage_num: int, choices: Array[Dictionary], coins: int) -> void:
 	_is_playing = false
 	_reset_touches()
+	_update_joystick_visibility()
 	_toast_timer = 0.0
 	_biome_banner_timer = 0.0
 	if _toast_wrap:
@@ -1298,6 +1361,8 @@ func update_stats(stage_num: int, progress_01: float, speed_kmh: int, coins: int
 
 
 func _reset_touches() -> void:
+	if _joystick:
+		_joystick.reset_stick()
 	_touch_active_idx = -1
 	_touch_swiped_dash = false
 	steer_value = 0.0
@@ -1337,6 +1402,7 @@ func _process(delta: float) -> void:
 	if not _is_playing:
 		return
 
+	var kb_drop_pre: bool = Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_DOWN) or Input.is_key_pressed(KEY_S)
 	var kb: float = 0.0
 	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
 		kb -= 1.0
@@ -1346,20 +1412,25 @@ func _process(delta: float) -> void:
 	if absf(kb) > 0.01:
 		_keyboard_steer_active = true
 		steer_value = kb
-	elif control_mode == "tilt":
+	elif tilt_enabled:
 		if _live_sensor_ok:
 			_keyboard_steer_active = false
 			steer_value = _tilt_smooth_x
 		elif _keyboard_steer_active:
 			_keyboard_steer_active = false
 			steer_value = 0.0
+	elif _joystick != null:
+		# Bubble-Fish joystick is the single control when tilt is OFF
+		_keyboard_steer_active = false
+		steer_value = lerpf(steer_value, _joystick.steer, minf(1.0, delta * 16.0))
+		drop_held = _joystick.dive_held or kb_drop_pre
 	else:
 		# Touch Drag mode decays gently to 0 when finger isn't dragging
 		if _touch_active_idx == -1:
 			steer_value = lerpf(steer_value, 0.0, minf(1.0, delta * 10.0))
 
 	var kb_drop: bool = Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_DOWN) or Input.is_key_pressed(KEY_S)
-	if _touch_active_idx == -1:
+	if _touch_active_idx == -1 and tilt_enabled:
 		drop_held = kb_drop
 
 
@@ -1372,6 +1443,10 @@ func _input(event: InputEvent) -> void:
 			dash_pressed = true
 		elif kc == KEY_ESCAPE:
 			pause_pressed.emit()
+		return
+
+	if not tilt_enabled:
+		# Joystick mode: old hold-to-drop / swipe-up / drag handlers are disabled entirely.
 		return
 
 	if event is InputEventScreenTouch:
@@ -1406,3 +1481,193 @@ func _input(event: InputEvent) -> void:
 					_touch_swiped_dash = true
 					drop_held = false
 					dash_pressed = true
+
+
+## v0.10.1 Bubble-Fish Virtual Joystick (shown only when Tilt Controls is OFF).
+## - Left/right drag steers (-1..+1, small center deadzone)
+## - Down drag (> 0.35 R) holds DIVE while held
+## - Up push (< -0.45 R) triggers DASH once per upward push (edge-triggered)
+class BubbleFishJoystick extends Control:
+	signal dash_flicked
+
+	const RADIUS: float = 75.0       # outer ring ~150 px
+	const KNOB_R: float = 40.0
+	const FISH_SCALE: float = 1.3
+	const STEER_DEADZONE: float = 0.08
+	const DIVE_THRESH: float = 0.35
+	const DASH_THRESH: float = 0.45
+
+	var steer: float = 0.0
+	var dive_held: bool = false
+	var knob: Vector2 = Vector2.ZERO      # current orb offset (px)
+	var target: Vector2 = Vector2.ZERO
+	var fish_col: Color = Color(1.0, 0.48, 0.10)
+	var fish_dark: bool = false
+	var active_idx: int = -1
+	var mouse_down: bool = false
+	var _dash_armed: bool = true
+	var _facing: float = 1.0
+	var _tilt_ang: float = 0.0
+	var _t: float = 0.0
+
+	func _ready() -> void:
+		custom_minimum_size = Vector2(190.0, 190.0)
+		size = Vector2(190.0, 190.0)
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		set_process(true)
+
+	func set_fish(col: Color, dark: bool) -> void:
+		fish_col = col
+		fish_dark = dark
+		queue_redraw()
+
+	func reset_stick() -> void:
+		active_idx = -1
+		mouse_down = false
+		target = Vector2.ZERO
+		steer = 0.0
+		dive_held = false
+		_dash_armed = true
+
+	func _center() -> Vector2:
+		return size * 0.5
+
+	func _apply_point(p: Vector2) -> void:
+		var v: Vector2 = p - _center()
+		var max_d: float = RADIUS - KNOB_R * 0.35
+		if v.length() > max_d:
+			v = v.normalized() * max_d
+		target = v
+		var nx: float = clampf(v.x / (RADIUS * 0.80), -1.0, 1.0)
+		if absf(nx) < STEER_DEADZONE:
+			steer = 0.0
+		else:
+			steer = signf(nx) * (absf(nx) - STEER_DEADZONE) / (1.0 - STEER_DEADZONE)
+		var ny: float = v.y / RADIUS
+		dive_held = ny > DIVE_THRESH
+		if ny < -DASH_THRESH:
+			if _dash_armed:
+				_dash_armed = false
+				dash_flicked.emit()
+		elif ny > -DASH_THRESH * 0.55:
+			_dash_armed = true
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventScreenTouch:
+			var te := event as InputEventScreenTouch
+			if te.pressed and active_idx == -1:
+				active_idx = te.index
+				_apply_point(te.position)
+			elif not te.pressed and te.index == active_idx:
+				reset_stick()
+			accept_event()
+		elif event is InputEventScreenDrag:
+			var de := event as InputEventScreenDrag
+			if de.index == active_idx:
+				_apply_point(de.position)
+			accept_event()
+		elif event is InputEventMouseButton:
+			var mb := event as InputEventMouseButton
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				if mb.pressed:
+					mouse_down = true
+					_apply_point(mb.position)
+				else:
+					reset_stick()
+			accept_event()
+		elif event is InputEventMouseMotion and mouse_down:
+			_apply_point((event as InputEventMouseMotion).position)
+			accept_event()
+
+	func _process(delta: float) -> void:
+		_t += delta
+		var rate: float = 26.0 if (active_idx != -1 or mouse_down) else 12.0
+		knob = knob.lerp(target, minf(1.0, delta * rate))
+		if target.length() > 4.0:
+			if absf(target.x) > 3.0:
+				_facing = lerpf(_facing, signf(target.x), minf(1.0, delta * 10.0))
+			_tilt_ang = lerpf(_tilt_ang, clampf(target.y / RADIUS, -1.0, 1.0) * 0.45 * signf(_facing if absf(_facing) > 0.1 else 1.0), minf(1.0, delta * 10.0))
+		else:
+			_tilt_ang = lerpf(_tilt_ang, 0.0, minf(1.0, delta * 8.0))
+		queue_redraw()
+
+	func _draw() -> void:
+		var c: Vector2 = _center()
+		# Outer crystal water bubble: ultra-translucent fill + prismatic soap rim
+		draw_circle(c, RADIUS, Color(0.70, 0.94, 1.0, 0.13))
+		draw_circle(c, RADIUS - 7.0, Color(0.85, 0.98, 1.0, 0.06))
+		var prism: Array[Color] = [
+			Color(0.55, 0.95, 1.0, 0.80), Color(0.70, 1.0, 0.78, 0.75),
+			Color(1.0, 0.95, 0.70, 0.70), Color(1.0, 0.72, 0.92, 0.70),
+			Color(0.72, 0.78, 1.0, 0.78), Color(0.55, 0.95, 1.0, 0.80)]
+		var segs: int = 72
+		for i in range(segs):
+			var a0: float = TAU * float(i) / float(segs)
+			var a1: float = TAU * float(i + 1) / float(segs) + 0.01
+			var f: float = float(i) / float(segs) * float(prism.size() - 1)
+			var k: int = mini(int(f), prism.size() - 2)
+			var col: Color = prism[k].lerp(prism[k + 1], f - float(k))
+			draw_arc(c, RADIUS - 2.0, a0, a1, 3, col, 3.0, true)
+		draw_arc(c, RADIUS - 6.0, 0.0, TAU, 64, Color(1.0, 1.0, 1.0, 0.30), 1.5, true)
+		# Glassy crescent highlight on the outer bubble
+		draw_arc(c, RADIUS - 11.0, PI * 1.08, PI * 1.46, 16, Color(1.0, 1.0, 1.0, 0.70), 3.5, true)
+		# Subtle directional cues: left/right steer chevrons, up = dash, down = dive
+		var cue := Color(1.0, 1.0, 1.0, 0.55)
+		var cue_dn := Color(0.80, 0.97, 1.0, 0.75) if not dive_held else Color(0.35, 1.0, 0.90, 0.95)
+		_chevron(c + Vector2(-RADIUS + 14.0, 0.0), Vector2(-1, 0), cue)
+		_chevron(c + Vector2(RADIUS - 14.0, 0.0), Vector2(1, 0), cue)
+		_chevron(c + Vector2(0.0, -RADIUS + 14.0), Vector2(0, -1), cue)
+		_chevron(c + Vector2(0.0, RADIUS - 14.0), Vector2(0, 1), cue_dn)
+
+		# v0.10.1b: no inner thumb orb — the fish floats freely inside the single big water bubble,
+		# so the player moves the fish itself. Gentle bob when centered.
+		var centered: float = 1.0 - clampf(knob.length() / 12.0, 0.0, 1.0)
+		var bob: float = sin(_t * 2.2) * (1.2 + 2.2 * centered)
+		var kc: Vector2 = c + knob + Vector2(0.0, bob)
+		# soft water shadow under the fish (no bubble ring)
+		var sh := PackedVector2Array()
+		for i in range(24):
+			var sa: float = TAU * float(i) / 24.0
+			sh.append(kc + Vector2(cos(sa) * 24.0, sin(sa) * 6.0 + 17.0))
+		draw_colored_polygon(sh, Color(0.05, 0.30, 0.50, 0.12))
+		_draw_fish(kc)
+		# a couple of tiny bubbles drifting up beside the fish
+		var bt: float = fmod(_t * 0.45, 1.0)
+		var face_s: float = 1.0 if _facing >= 0.0 else -1.0
+		draw_arc(kc + Vector2(-30.0 * face_s, 6.0 - bt * 26.0), 3.2, 0.0, TAU, 16, Color(1.0, 1.0, 1.0, 0.55 * (1.0 - bt)), 1.4, true)
+		var bt2: float = fmod(bt + 0.5, 1.0)
+		draw_arc(kc + Vector2(-24.0 * face_s, 8.0 - bt2 * 26.0), 2.2, 0.0, TAU, 14, Color(1.0, 1.0, 1.0, 0.50 * (1.0 - bt2)), 1.2, true)
+
+	func _chevron(p: Vector2, dir: Vector2, col: Color) -> void:
+		var side := Vector2(-dir.y, dir.x)
+		var tip: Vector2 = p + dir * 5.0
+		draw_polyline(PackedVector2Array([p - dir * 3.0 + side * 7.0, tip, p - dir * 3.0 - side * 7.0]), col, 3.0, true)
+
+	func _draw_fish(kc: Vector2) -> void:
+		var face: float = 1.0 if _facing >= 0.0 else -1.0
+		var rot: float = _tilt_ang
+		var body: Color = fish_col
+		var outline: Color = body.darkened(0.35) if not fish_dark else Color(0.55, 0.60, 0.72, 0.9)
+		var pts := PackedVector2Array()
+		var n: int = 22
+		for i in range(n):
+			var a: float = TAU * float(i) / float(n)
+			pts.append(Vector2(cos(a) * 17.0, sin(a) * 10.5))
+		var tail := PackedVector2Array([Vector2(-13.0, 0.0), Vector2(-27.0, -10.0), Vector2(-22.0, 0.0), Vector2(-27.0, 10.0)])
+		var xf := Transform2D(rot, Vector2.ONE * FISH_SCALE, 0.0, kc)
+		var fp := PackedVector2Array()
+		for q in pts:
+			fp.append(xf * Vector2(q.x * face, q.y))
+		var ft := PackedVector2Array()
+		for q in tail:
+			ft.append(xf * Vector2(q.x * face, q.y))
+		draw_colored_polygon(ft, body.lightened(0.10))
+		draw_colored_polygon(fp, body)
+		draw_polyline(fp + PackedVector2Array([fp[0]]), outline, 1.6, true)
+		# belly highlight
+		draw_circle(xf * Vector2(2.0 * face, 3.5), 5.0, Color(1.0, 1.0, 1.0, 0.28))
+		# eye
+		var ep: Vector2 = xf * Vector2(9.0 * face, -3.0)
+		draw_circle(ep, 3.6, Color(1.0, 1.0, 1.0, 0.98))
+		draw_circle(ep + Vector2(0.8 * face, 0.2), 2.0, Color(0.05, 0.08, 0.14, 1.0))
+		draw_circle(ep + Vector2(1.4 * face, -0.6), 0.8, Color(1.0, 1.0, 1.0, 1.0))

@@ -52,7 +52,9 @@ float wind_band_wave(vec2 xz, float t) {
 	float diag = xz.x * 0.022 + xz.y * 0.032 - t * 1.15;
 	float warp = sin(xz.x * 0.011 - xz.y * 0.015 + t * 0.32) * 1.35;
 	float w = sin(diag + warp) * 0.5 + 0.5;
-	return smoothstep(0.36, 0.94, w);
+	// v0.10.1: thinner, crisp breeze ripple (was a wide bright blotch: smoothstep(0.36, 0.94))
+	float crest = smoothstep(0.80, 0.99, w);
+	return crest * crest * (3.0 - 2.0 * crest);
 }
 
 // EXACT SAME meadow ground color function used by grass_blade.gdshader for invisible BotW roots!
@@ -73,6 +75,102 @@ vec3 compute_meadow_color(vec3 wpos, vec3 wnorm, float bt) {
 	float wband = wind_band_wave(wpos.xz, TIME);
 	col = mix(col, c_wind, wband * 0.34);
 	return col;
+}
+
+
+// ---- v0.10.1 beach details: scattered seashells + subtle sand ripples (procedural, sand only) ----
+vec2 hash22(vec2 p) {
+	vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+// rgb = shell colour, a = coverage.  shadow_out = soft contact shadow under shells.
+vec4 beach_shells(vec2 xz, float wet_f, inout float shadow_out) {
+	float cell = 1.45;
+	vec2 g = xz / cell;
+	vec2 id = floor(g);
+	vec4 best = vec4(0.0);
+	float shadow = 0.0;
+	for (int oy = -1; oy <= 1; oy++) {
+		for (int ox = -1; ox <= 1; ox++) {
+			vec2 nid = id + vec2(float(ox), float(oy));
+			vec2 h = hash22(nid);
+			float present = step(0.25, hash21(nid + 7.7));
+			vec2 c = (nid + 0.22 + 0.56 * h) * cell;
+			vec2 d = xz - c;
+			float ang0 = hash21(nid + 3.1) * TAU;
+			float ca = cos(ang0);
+			float sa = sin(ang0);
+			vec2 q0 = vec2(ca * d.x - sa * d.y, sa * d.x + ca * d.y);
+			float kind = hash21(nid + 11.3);
+			float sz = mix(0.40, 0.56, hash21(nid + 5.9));
+			float cov = 0.0;
+			float shade = 1.0;
+			float edge = 0.0;
+			vec3 scol = vec3(0.0);
+			float tint = hash21(nid + 1.7);
+			if (kind < 0.42) {
+				// Scallop: clean fan opening upward from a small hinge, gently scalloped rim, radial ribs
+				vec2 q = vec2(q0.x, -q0.y) / sz;
+				vec2 qh = q - vec2(0.0, -0.55);
+				float r = length(qh);
+				float fa = atan(qh.x, max(qh.y, 0.0001));
+				float in_fan = step(0.0, qh.y) * (1.0 - smoothstep(1.02, 1.10, abs(fa)));
+				float lobe = 0.5 + 0.5 * cos(fa * 7.0);
+				float rim_r = 1.12 + 0.045 * lobe;
+				cov = in_fan * (1.0 - smoothstep(rim_r - 0.05, rim_r + 0.02, r));
+				// hinge: small rounded base below the fan
+				float hinge = 1.0 - smoothstep(0.16, 0.23, length((qh - vec2(0.0, -0.06)) * vec2(1.0, 1.3)));
+				cov = max(cov, hinge);
+				float ribs = 0.5 + 0.5 * cos(fa * 7.0);
+				shade = mix(1.04, 0.82, ribs * smoothstep(0.18, 0.55, r));
+				shade *= mix(0.94, 1.05, clamp(r / rim_r, 0.0, 1.0));
+				// thin darker rim line
+				edge = in_fan * smoothstep(rim_r - 0.12, rim_r - 0.03, r) * (1.0 - smoothstep(rim_r - 0.03, rim_r + 0.02, r));
+				if (tint < 0.45) { scol = vec3(1.0, 0.96, 0.90); }
+				else if (tint < 0.78) { scol = vec3(1.0, 0.76, 0.70); }
+				else { scol = vec3(1.0, 0.88, 0.58); }
+			} else if (kind < 0.78) {
+				// Spiral shell: teardrop body, pointed spire at the back, curved growth bands
+				vec2 q = q0 / sz;
+				float t = clamp((q.y + 1.0) / 1.75, 0.0, 1.0); // 0 tip -> 1 mouth
+				float half_w = 0.62 * pow(t, 0.75) * (1.0 - 0.25 * smoothstep(0.8, 1.0, t));
+				float dxw = abs(q.x) / max(half_w, 0.001);
+				float in_len = step(-1.0, q.y) * (1.0 - smoothstep(0.66, 0.78, q.y));
+				cov = (1.0 - smoothstep(0.86, 1.0, dxw)) * in_len;
+				// rounded mouth cap
+				float mouth = 1.0 - smoothstep(0.80, 1.0, length((q - vec2(0.0, 0.55)) * vec2(1.0, 1.5)) / 0.62);
+				cov = max(cov, mouth);
+				// curved growth bands across the shell (darker grooves)
+				float band = 0.5 + 0.5 * cos((q.y - 0.35 * q.x * q.x) * 15.0);
+				shade = mix(0.74, 1.02, smoothstep(0.25, 0.75, band));
+				// spiral grooves near the spire tip
+				shade *= mix(0.70, 1.0, smoothstep(-1.0, -0.45, q.y));
+				// darker rim for definition
+				edge = smoothstep(0.70, 0.95, dxw) * in_len;
+				edge = max(edge, smoothstep(0.70, 0.95, length((q - vec2(0.0, 0.55)) * vec2(1.0, 1.5)) / 0.62) * mouth);
+				scol = (tint < 0.5) ? vec3(0.97, 0.84, 0.64) : vec3(0.96, 0.72, 0.62);
+			} else {
+				// Tiny pearl / coral speck
+				float rr = length(q0) / (sz * 0.38);
+				cov = 1.0 - smoothstep(0.65, 1.0, rr);
+				shade = 1.0 - 0.18 * smoothstep(0.3, 1.0, rr);
+				shade += 0.18 * (1.0 - smoothstep(0.0, 0.35, length(q0 / (sz * 0.38) - vec2(-0.25, 0.25))));
+				scol = (tint < 0.5) ? vec3(1.0, 0.99, 0.97) : vec3(1.0, 0.64, 0.60);
+			}
+			cov *= present;
+			edge *= present;
+			vec2 ds = q0 - vec2(0.04, -0.04);
+			shadow = max(shadow, (1.0 - smoothstep(sz * 0.6, sz * 1.25, length(ds))) * present);
+			if (cov > best.a) {
+				best = vec4(scol * shade * mix(0.90, 0.52, edge), cov);
+			}
+		}
+	}
+	shadow_out = shadow * (1.0 - clamp(best.a, 0.0, 1.0));
+	best.a *= mix(1.0, 0.6, wet_f);
+	return best;
 }
 
 void vertex() {
@@ -99,6 +197,16 @@ void fragment() {
 	float wet_f = 1.0 - smoothstep(-0.35, 0.55, v_rel_water);
 	vec3 sand_col = mix(c_dsand, c_wsand, wet_f);
 	sand_col *= mix(0.93, 1.06, vnoise(world_pos.xz * 1.4));
+	// Subtle wind-swept sand ripples
+	float rip = sin(world_pos.x * 2.3 + world_pos.z * 1.1 + vnoise(world_pos.xz * 0.35) * 6.0);
+	sand_col *= mix(0.965, 1.035, rip * 0.5 + 0.5);
+	// Scattered sunlit seashells
+	float bshadow = 0.0;
+	vec4 shells = beach_shells(world_pos.xz, wet_f, bshadow);
+	float shell_shade = 0.86 + 0.14 * smoothstep(0.0, 1.0, vnoise(world_pos.xz * 3.0));
+	float shell_on_sand = smoothstep(0.80, 0.95, sand_zone);
+	sand_col *= 1.0 - 0.14 * bshadow * shell_on_sand;
+	sand_col = mix(sand_col, shells.rgb * shell_shade, clamp(shells.a, 0.0, 1.0) * shell_on_sand);
 
 	// Steep cliff rock blend
 	vec2 uv_r = world_pos.xz * 0.11;

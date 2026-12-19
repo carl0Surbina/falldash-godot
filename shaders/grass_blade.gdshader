@@ -40,7 +40,9 @@ float wind_band_wave(vec2 xz, float t) {
 	float diag = xz.x * 0.022 + xz.y * 0.032 - t * 1.15;
 	float warp = sin(xz.x * 0.011 - xz.y * 0.015 + t * 0.32) * 1.35;
 	float w = sin(diag + warp) * 0.5 + 0.5;
-	return smoothstep(0.36, 0.94, w);
+	// v0.10.1: thinner, crisp breeze ripple (was a wide bright blotch: smoothstep(0.36, 0.94))
+	float crest = smoothstep(0.80, 0.99, w);
+	return crest * crest * (3.0 - 2.0 * crest);
 }
 
 vec3 compute_meadow_color(vec3 wpos, vec3 wnorm, float bt) {

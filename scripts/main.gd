@@ -444,10 +444,13 @@ func _load_fish_pref() -> void:
 		_tutorial_seen = bool(cfg.get_value("player", "tutorial_seen", false))
 		if hud:
 			hud.set_tilt_sensitivity(float(cfg.get_value("player", "tilt_sensitivity", 1.25)))
-			hud.set_control_settings(
-				str(cfg.get_value("player", "control_mode", "tilt")),
-				bool(cfg.get_value("player", "invert_tilt", false))
-			)
+			var legacy_mode: String = str(cfg.get_value("player", "control_mode", "tilt"))
+			var tilt_on: bool = bool(cfg.get_value("player", "tilt_enabled", legacy_mode == "tilt"))
+			var scfg := ConfigFile.new()
+			if scfg.load("user://settings.cfg") == OK:
+				tilt_on = bool(scfg.get_value("controls", "tilt_enabled", tilt_on))
+			hud.set_tilt_enabled(tilt_on)
+			hud.set_control_settings("tilt" if tilt_on else "joystick", bool(cfg.get_value("player", "invert_tilt", false)))
 
 func _save_settings() -> void:
 	var cfg := ConfigFile.new()
@@ -456,6 +459,11 @@ func _save_settings() -> void:
 	if hud:
 		cfg.set_value("player", "tilt_sensitivity", hud.tilt_sensitivity)
 		cfg.set_value("player", "control_mode", hud.control_mode)
+		cfg.set_value("player", "tilt_enabled", hud.tilt_enabled)
+		var scfg := ConfigFile.new()
+		scfg.load("user://settings.cfg")
+		scfg.set_value("controls", "tilt_enabled", hud.tilt_enabled)
+		scfg.save("user://settings.cfg")
 		cfg.set_value("player", "invert_tilt", hud.invert_tilt)
 	cfg.save(SETTINGS_PATH)
 
