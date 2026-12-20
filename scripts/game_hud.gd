@@ -129,6 +129,12 @@ var _music_enabled: bool = true
 
 var _gameover_overlay: Control
 var _gameover_sub_lbl: Label
+var _loading_overlay: Control
+var _loading_title_lbl: Label
+var _loading_bar: ProgressBar
+var _loading_anim: TutorialPanel.SlopeDropAnim
+var _victory_overlay: Control
+var _victory_sub_lbl: Label
 
 var _tutorial_panel: TutorialPanel
 var _joystick: BubbleFishJoystick
@@ -137,16 +143,16 @@ var _drop_btn: DropOrbButton
 var _tilt_panel: PanelContainer
 
 const FISH_LIST := [
-	{"id": "gary", "name": "Gary", "sub": "Classic Goldfish", "col": Color(1.00, 0.48, 0.10)},
-	{"id": "lemon", "name": "Lemon", "sub": "Sunny Yellow", "col": Color(1.00, 0.86, 0.12)},
-	{"id": "black_moor", "name": "Black Moor", "sub": "Telescope Eye", "col": Color(0.16, 0.18, 0.24)},
-	{"id": "cherry", "name": "Cherry", "sub": "Coral Shrimp", "col": Color(0.96, 0.24, 0.28)},
-	{"id": "clown", "name": "Clownfish", "sub": "Reef Striper", "col": Color(1.00, 0.42, 0.08)},
-	{"id": "bluetang", "name": "Blue Tang", "sub": "Ocean Cobalt", "col": Color(0.14, 0.48, 0.98)},
-	{"id": "betta", "name": "Betta", "sub": "Violet Veil", "col": Color(0.58, 0.24, 0.94)},
-	{"id": "koi", "name": "Koi", "sub": "Calico Pearl", "col": Color(0.98, 0.94, 0.88)},
-	{"id": "sakura", "name": "Sakura", "sub": "Blossom Pink", "col": Color(1.00, 0.56, 0.78)},
-	{"id": "emerald", "name": "Emerald", "sub": "Jade Tetra", "col": Color(0.16, 0.86, 0.56)},
+	{"id": "gary", "name": "Gary", "sub": "Classic Goldfish", "col": Color(1.00, 0.45, 0.06)},
+	{"id": "koi", "name": "Koi", "sub": "Calico Koi", "col": Color(0.98, 0.94, 0.86)},
+	{"id": "clownfish", "name": "Clownfish", "sub": "Reef Striper", "col": Color(1.00, 0.42, 0.08)},
+	{"id": "blue_tang", "name": "Blue Tang", "sub": "Ocean Dory", "col": Color(0.12, 0.46, 0.98)},
+	{"id": "betta", "name": "Betta", "sub": "Royal Veil", "col": Color(0.62, 0.18, 0.88)},
+	{"id": "puffer", "name": "Puffer", "sub": "Spiky Pufferfish", "col": Color(0.96, 0.78, 0.28)},
+	{"id": "moorish_idol", "name": "Moorish Idol", "sub": "Banner Fin", "col": Color(0.98, 0.86, 0.16)},
+	{"id": "lionfish", "name": "Lionfish", "sub": "Spiny Fan", "col": Color(0.88, 0.26, 0.18)},
+	{"id": "shark", "name": "Shark", "sub": "Mini Great White", "col": Color(0.46, 0.58, 0.70)},
+	{"id": "anglerfish", "name": "Anglerfish", "sub": "Deep Lantern", "col": Color(0.32, 0.24, 0.54)},
 ]
 
 
@@ -709,6 +715,8 @@ func _build_ui() -> void:
 	_tutorial_panel.dismissed.connect(func() -> void: tutorial_dismissed.emit())
 	_tutorial_panel.bubble_pop_requested.connect(func(ctrl: Control) -> void: play_bubble_pop_fx(ctrl))
 	add_child(_tutorial_panel)
+	_build_loading_overlay()
+	_build_victory_overlay()
 
 	_fx_layer = Control.new()
 	_fx_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -1332,6 +1340,8 @@ func show_title() -> void:
 	_perk_overlay.visible = false
 	_pause_overlay.visible = false
 	_gameover_overlay.visible = false
+	if _loading_overlay: _loading_overlay.visible = false
+	if _victory_overlay: _victory_overlay.visible = false
 
 
 func show_gameplay() -> void:
@@ -1342,6 +1352,8 @@ func show_gameplay() -> void:
 	_perk_overlay.visible = false
 	_pause_overlay.visible = false
 	_gameover_overlay.visible = false
+	if _loading_overlay: _loading_overlay.visible = false
+	if _victory_overlay: _victory_overlay.visible = false
 	_apply_safe_area()
 	_update_joystick_visibility()
 
@@ -1415,6 +1427,184 @@ func show_gameover(stage_num: int, coins: int, dist_m: int) -> void:
 	_hud_root.visible = false
 	_gameover_sub_lbl.text = "Zone %02d · %d m · %d Bubbles" % [stage_num, dist_m, coins]
 	_gameover_overlay.visible = true
+
+func _build_loading_overlay() -> void:
+	_loading_overlay = Control.new()
+	_loading_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_loading_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	_loading_overlay.visible = false
+	add_child(_loading_overlay)
+
+	var bg := ColorRect.new()
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	bg.color = Color(0.03, 0.24, 0.46, 0.90)
+	_loading_overlay.add_child(bg)
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_loading_overlay.add_child(center)
+
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(496.0, 0.0)
+	card.add_theme_stylebox_override("panel", _make_9p(_tex_panel_glass, 44.0, 44.0, 24.0, 22.0))
+	center.add_child(card)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 14)
+	card.add_child(vb)
+
+	_loading_title_lbl = Label.new()
+	_loading_title_lbl.text = "LOADING · AERO MEADOW"
+	_loading_title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_loading_title_lbl.add_theme_font_size_override("font_size", 24)
+	_loading_title_lbl.add_theme_color_override("font_color", Color(0.04, 0.30, 0.54))
+	vb.add_child(_loading_title_lbl)
+
+	_loading_anim = TutorialPanel.SlopeDropAnim.new()
+	_loading_anim.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vb.add_child(_loading_anim)
+
+	var tip := Label.new()
+	tip.text = "TIP: Hold DROP over downhill slopes to align parallel and trigger a PERFECT! speed surge."
+	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	tip.add_theme_font_size_override("font_size", 16)
+	tip.add_theme_color_override("font_color", Color(0.05, 0.24, 0.42))
+	vb.add_child(tip)
+
+	_loading_bar = ProgressBar.new()
+	_loading_bar.custom_minimum_size = Vector2(420.0, 22.0)
+	_loading_bar.min_value = 0.0
+	_loading_bar.max_value = 100.0
+	_loading_bar.value = 15.0
+	_loading_bar.show_percentage = false
+	var bar_bg := StyleBoxFlat.new()
+	bar_bg.bg_color = Color(0.06, 0.28, 0.48, 0.35)
+	bar_bg.set_corner_radius_all(11)
+	var bar_fill := StyleBoxFlat.new()
+	bar_fill.bg_color = Color(0.16, 0.88, 0.94, 0.96)
+	bar_fill.set_corner_radius_all(11)
+	_loading_bar.add_theme_stylebox_override("background", bar_bg)
+	_loading_bar.add_theme_stylebox_override("fill", bar_fill)
+	vb.add_child(_loading_bar)
+
+
+func show_loading_screen(biome_name: String) -> void:
+	_is_playing = false
+	_reset_touches()
+	_update_joystick_visibility()
+	_title_overlay.visible = false
+	_hud_root.visible = false
+	_gameover_overlay.visible = false
+	if _victory_overlay:
+		_victory_overlay.visible = false
+	if _loading_title_lbl:
+		_loading_title_lbl.text = "LOADING · %s" % biome_name
+	if _loading_bar:
+		_loading_bar.value = 12.0
+	if _loading_overlay:
+		_loading_overlay.visible = true
+
+
+func set_loading_progress(pct01: float) -> void:
+	if _loading_bar:
+		_loading_bar.value = clampf(pct01 * 100.0, 0.0, 100.0)
+
+
+func hide_loading_screen() -> void:
+	if _loading_overlay:
+		_loading_overlay.visible = false
+
+
+func _build_victory_overlay() -> void:
+	_victory_overlay = Control.new()
+	_victory_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_victory_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	_victory_overlay.visible = false
+	add_child(_victory_overlay)
+
+	# Keep top & center open so Carlos can admire the gorgeous Sanctuary Lake full of all 10 fish!
+	var vb_wrap := VBoxContainer.new()
+	vb_wrap.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	vb_wrap.alignment = BoxContainer.ALIGNMENT_END
+	vb_wrap.add_theme_constant_override("separation", 12)
+	_victory_overlay.add_child(vb_wrap)
+
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 24)
+	margin.add_theme_constant_override("margin_right", 24)
+	margin.add_theme_constant_override("margin_bottom", 44)
+	vb_wrap.add_child(margin)
+
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", _make_9p(_tex_panel_glass, 44.0, 44.0, 22.0, 18.0))
+	margin.add_child(card)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 10)
+	card.add_child(vb)
+
+	var title := Label.new()
+	title.text = "SANCTUARY LAKE REACHED!"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 26)
+	title.add_theme_color_override("font_color", Color(0.04, 0.34, 0.56))
+	vb.add_child(title)
+
+	_victory_sub_lbl = Label.new()
+	_victory_sub_lbl.text = "All 10 fish reunited in the Sanctuary Pond!"
+	_victory_sub_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_victory_sub_lbl.add_theme_font_size_override("font_size", 17)
+	_victory_sub_lbl.add_theme_color_override("font_color", Color(0.05, 0.28, 0.44))
+	vb.add_child(_victory_sub_lbl)
+
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 14)
+	vb.add_child(row)
+
+	var again_btn := Button.new()
+	again_btn.text = "PLAY AGAIN"
+	again_btn.custom_minimum_size = Vector2(185.0, 54.0)
+	again_btn.add_theme_font_size_override("font_size", 20)
+	again_btn.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0))
+	again_btn.add_theme_stylebox_override("normal", _make_9p(_tex_btn_emerald, 38.0, 18.0, 22.0, 10.0))
+	again_btn.add_theme_stylebox_override("hover", _make_9p(_tex_btn_emerald, 38.0, 18.0, 22.0, 10.0))
+	again_btn.add_theme_stylebox_override("pressed", _make_9p(_tex_btn_emerald_p, 38.0, 18.0, 22.0, 10.0))
+	again_btn.pressed.connect(func() -> void:
+		play_bubble_pop_fx(again_btn)
+		restart_pressed.emit()
+	)
+	row.add_child(again_btn)
+
+	var menu_btn := Button.new()
+	menu_btn.text = "MAIN MENU"
+	menu_btn.custom_minimum_size = Vector2(185.0, 54.0)
+	menu_btn.add_theme_font_size_override("font_size", 20)
+	menu_btn.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0))
+	menu_btn.add_theme_stylebox_override("normal", _make_9p(_tex_btn_aqua, 38.0, 18.0, 22.0, 10.0))
+	menu_btn.add_theme_stylebox_override("hover", _make_9p(_tex_btn_aqua, 38.0, 18.0, 22.0, 10.0))
+	menu_btn.add_theme_stylebox_override("pressed", _make_9p(_tex_btn_aqua_p, 38.0, 18.0, 22.0, 10.0))
+	menu_btn.pressed.connect(func() -> void:
+		play_bubble_pop_fx(menu_btn)
+		switch_fish_pressed.emit()
+	)
+	row.add_child(menu_btn)
+
+
+func show_finale_victory(coins: int, dist_m: int) -> void:
+	_is_playing = false
+	_reset_touches()
+	_update_joystick_visibility()
+	_hud_root.visible = false
+	if _gameover_overlay:
+		_gameover_overlay.visible = false
+	if _loading_overlay:
+		_loading_overlay.visible = false
+	if _victory_sub_lbl:
+		_victory_sub_lbl.text = "%d m · %d Bubbles · All 10 Fish Reunited!" % [dist_m, coins]
+	if _victory_overlay:
+		_victory_overlay.visible = true
 
 
 func _rarity_style(rar: String) -> Dictionary:

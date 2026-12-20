@@ -15,7 +15,7 @@ static func make_base_stats() -> Dictionary:
 		"has_dash": true,
 		"air_dashes": 1,
 		"landing_boost": 1.0,
-		"top_speed": 52.0,
+		"top_speed": 44.2,
 		"accel": 1.0,
 		"magnet": 3.8,
 		"coin_mult": 1.0,
@@ -189,7 +189,7 @@ static func apply_perk(stats: Dictionary, owned: Dictionary, perk_id: String) ->
 		"landing_boost":
 			stats["landing_boost"] = float(stats["landing_boost"]) + 0.25
 		"top_speed":
-			stats["top_speed"] = float(stats["top_speed"]) + 5.0
+			stats["top_speed"] = float(stats["top_speed"]) + 4.25
 		"magnet":
 			stats["magnet"] = float(stats["magnet"]) + 4.5
 		"coin_mult":
@@ -212,7 +212,7 @@ static func apply_perk(stats: Dictionary, owned: Dictionary, perk_id: String) ->
 			stats["air_dashes"] = int(stats["air_dashes"]) + 1
 		"tidal_surge":
 			stats["landing_boost"] = float(stats["landing_boost"]) + 0.45
-			stats["top_speed"] = float(stats["top_speed"]) + 4.0
+			stats["top_speed"] = float(stats["top_speed"]) + 3.4
 		"prism_shield":
 			stats["prism_shield_max"] = int(stats.get("prism_shield_max", 0)) + 1
 		"skyline_magnet":
@@ -220,7 +220,7 @@ static func apply_perk(stats: Dictionary, owned: Dictionary, perk_id: String) ->
 			stats["coin_mult"] = float(stats["coin_mult"]) + 1.0
 		"poseidon_core":
 			stats["max_hearts"] = int(stats.get("max_hearts", 1)) + 1
-			stats["top_speed"] = float(stats["top_speed"]) + 9.0
+			stats["top_speed"] = float(stats["top_speed"]) + 7.65
 			stats["landing_boost"] = float(stats["landing_boost"]) + 0.35
 		"golden_current":
 			stats["coin_mult"] = float(stats["coin_mult"]) + 2.0

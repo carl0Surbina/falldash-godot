@@ -5,17 +5,31 @@ signal fish_leaped
 signal fish_reentered
 
 const FISH_CATALOG: Array[Dictionary] = [
-	{"id": "gary", "name": "Gary", "sub": "Classic Goldfish", "col": Color(1.0, 0.42, 0.04)},
-	{"id": "calico", "name": "Calico", "sub": "Spotted Fancy", "col": Color(0.96, 0.94, 0.90)},
-	{"id": "lemon", "name": "Lemon", "sub": "Sunny Yellow", "col": Color(1.0, 0.88, 0.14)},
-	{"id": "redcap", "name": "Red-Cap", "sub": "Pearl Oranda", "col": Color(0.95, 0.14, 0.18)},
-	{"id": "black_moor", "name": "Black Moor", "sub": "Telescope Eye", "col": Color(0.14, 0.12, 0.16)},
-	{"id": "puffy_eye", "name": "Bubble-Eye", "sub": "Puffy Cheeks", "col": Color(1.0, 0.62, 0.24)},
-	{"id": "cherry_shrimp", "name": "Cherry", "sub": "Coral Shrimp", "col": Color(0.98, 0.24, 0.22)},
-	{"id": "betta", "name": "Betta", "sub": "Royal Veil", "col": Color(0.62, 0.18, 0.86)},
-	{"id": "clownfish", "name": "Clownfish", "sub": "Reef Striper", "col": Color(1.0, 0.46, 0.08)},
-	{"id": "blue_tang", "name": "Blue Tang", "sub": "Ocean Dory", "col": Color(0.12, 0.44, 0.96)},
+	{"id": "gary", "name": "Gary", "sub": "Classic Goldfish", "col": Color(1.0, 0.45, 0.06), "glb": "res://assets/models/fish/Goldfish.glb"},
+	{"id": "koi", "name": "Koi", "sub": "Calico Koi", "col": Color(0.98, 0.94, 0.86), "glb": "res://assets/models/fish/Koi.glb"},
+	{"id": "clownfish", "name": "Clownfish", "sub": "Reef Striper", "col": Color(1.0, 0.42, 0.08), "glb": "res://assets/models/fish/Clownfish.glb"},
+	{"id": "blue_tang", "name": "Blue Tang", "sub": "Ocean Dory", "col": Color(0.12, 0.46, 0.98), "glb": "res://assets/models/fish/BlueTang.glb"},
+	{"id": "betta", "name": "Betta", "sub": "Royal Veil", "col": Color(0.62, 0.18, 0.88), "glb": "res://assets/models/fish/Betta.glb"},
+	{"id": "puffer", "name": "Puffer", "sub": "Spiky Pufferfish", "col": Color(0.96, 0.78, 0.28), "glb": "res://assets/models/fish/Puffer.glb"},
+	{"id": "moorish_idol", "name": "Moorish Idol", "sub": "Banner Fin", "col": Color(0.98, 0.86, 0.16), "glb": "res://assets/models/fish/MoorishIdol.glb"},
+	{"id": "lionfish", "name": "Lionfish", "sub": "Spiny Fan", "col": Color(0.88, 0.26, 0.18), "glb": "res://assets/models/fish/Lionfish.glb"},
+	{"id": "shark", "name": "Shark", "sub": "Mini Great White", "col": Color(0.46, 0.58, 0.70), "glb": "res://assets/models/fish/Shark.glb"},
+	{"id": "anglerfish", "name": "Anglerfish", "sub": "Deep Lantern", "col": Color(0.32, 0.24, 0.54), "glb": "res://assets/models/fish/Anglerfish.glb"},
 ]
+
+const LEGACY_FISH_MAP: Dictionary = {
+	"calico": "koi",
+	"lemon": "moorish_idol",
+	"redcap": "koi",
+	"black_moor": "anglerfish",
+	"puffy_eye": "puffer",
+	"cherry_shrimp": "lionfish",
+	"cherry": "lionfish",
+	"clown": "clownfish",
+	"bluetang": "blue_tang",
+}
+
+static var _fish_scene_cache: Dictionary = {}
 
 var current_fish_id: String = "gary"
 var _crashed: bool = false
@@ -50,6 +64,7 @@ var fish_body_pivot: Node3D
 var fish_tail_pivot: Node3D
 var fin_left: MeshInstance3D
 var fin_right: MeshInstance3D
+var _fish_anim_player: AnimationPlayer
 
 var wake_particles: CPUParticles3D
 var burst_particles: CPUParticles3D
@@ -202,368 +217,125 @@ func _build_goldfish() -> void:
 	_rebuild_fish_mesh(current_fish_id)
 
 
+static func normalize_fish_id(fish_id: String) -> String:
+	var fid: String = str(LEGACY_FISH_MAP.get(fish_id, fish_id))
+	for entry in FISH_CATALOG:
+		if str(entry["id"]) == fid:
+			return fid
+	return "gary"
+
+static func _calc_scene_aabb(node: Node, xf: Transform3D, out: Array) -> void:
+	var cur := xf
+	if node is Node3D:
+		cur = xf * (node as Node3D).transform
+	if node is MeshInstance3D and (node as MeshInstance3D).mesh != null:
+		var ma: AABB = cur * (node as MeshInstance3D).mesh.get_aabb()
+		if out.is_empty():
+			out.append(ma)
+		else:
+			out[0] = (out[0] as AABB).merge(ma)
+	for c in node.get_children():
+		_calc_scene_aabb(c, cur, out)
+
+static func instantiate_fish_model(fish_id: String, target_size: float = 1.28) -> Dictionary:
+	var fid: String = normalize_fish_id(fish_id)
+	var glb_path: String = "res://assets/models/fish/Goldfish.glb"
+	var base_col := Color(1.0, 0.45, 0.06)
+	for entry in FISH_CATALOG:
+		if str(entry["id"]) == fid:
+			glb_path = str(entry["glb"])
+			base_col = entry["col"] as Color
+			break
+	if not _fish_scene_cache.has(glb_path):
+		_fish_scene_cache[glb_path] = load(glb_path)
+	var ps: PackedScene = _fish_scene_cache[glb_path] as PackedScene
+	var holder := Node3D.new()
+	var anim_player: AnimationPlayer = null
+	var primary_mat: StandardMaterial3D = null
+	if ps != null:
+		var inst := ps.instantiate() as Node3D
+		if inst != null:
+			var out: Array = []
+			_calc_scene_aabb(inst, Transform3D.IDENTITY, out)
+			var sc: float = 0.24
+			var center_off := Vector3.ZERO
+			if not out.is_empty():
+				var aabb: AABB = out[0] as AABB
+				var max_dim: float = maxf(aabb.size.x, maxf(aabb.size.y, aabb.size.z))
+				if max_dim > 0.0001:
+					sc = target_size / max_dim
+				center_off = aabb.position + aabb.size * 0.5
+			var orient := Node3D.new()
+			orient.rotation = Vector3(0.0, PI, 0.0)
+			holder.add_child(orient)
+			inst.scale = Vector3.ONE * sc
+			inst.position = -center_off * sc
+			orient.add_child(inst)
+
+			var stack: Array[Node] = [inst]
+			while not stack.is_empty():
+				var n: Node = stack.pop_back()
+				if n is MeshInstance3D:
+					var mi := n as MeshInstance3D
+					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+					if mi.mesh != null:
+						for s_idx in range(mi.mesh.get_surface_count()):
+							var sm := mi.get_active_material(s_idx)
+							if sm is StandardMaterial3D:
+								var dup := (sm as StandardMaterial3D).duplicate() as StandardMaterial3D
+								dup.roughness = minf(dup.roughness, 0.42)
+								dup.emission_enabled = true
+								dup.emission = dup.albedo_color * 0.24
+								dup.emission_energy_multiplier = 0.35
+								mi.set_surface_override_material(s_idx, dup)
+								if primary_mat == null:
+									primary_mat = dup
+				elif n is AnimationPlayer and anim_player == null:
+					anim_player = n as AnimationPlayer
+				for c in n.get_children():
+					stack.append(c)
+
+			if anim_player != null:
+				var swim_name: String = ""
+				for a_name in anim_player.get_animation_list():
+					if "Swimming_Normal" in a_name:
+						swim_name = a_name
+						break
+				if swim_name == "" and anim_player.get_animation_list().size() > 0:
+					swim_name = anim_player.get_animation_list()[0]
+				if swim_name != "":
+					var anim: Animation = anim_player.get_animation(swim_name)
+					if anim != null:
+						anim.loop_mode = Animation.LOOP_LINEAR
+					anim_player.play(swim_name)
+					anim_player.speed_scale = 1.25
+	return {"node": holder, "anim": anim_player, "mat": primary_mat, "col": base_col}
+
 func set_fish_type(fish_id: String) -> void:
-	current_fish_id = fish_id
+	current_fish_id = normalize_fish_id(fish_id)
 	if fish_root != null:
-		_rebuild_fish_mesh(fish_id)
+		_rebuild_fish_mesh(current_fish_id)
 
 func _rebuild_fish_mesh(fish_id: String) -> void:
 	for ch in fish_root.get_children():
 		ch.queue_free()
+	fish_tail_pivot = null
+	fin_left = null
+	fin_right = null
+	_fish_anim_player = null
+	_fish_body_mat = null
+
 	fish_body_pivot = Node3D.new()
 	fish_root.add_child(fish_body_pivot)
 
-	if fish_id == "cherry_shrimp":
-		_build_cherry_shrimp()
-		return
-
-	# Configure palette & proportions for the 9 fish species!
-	var body_col := Color(1.0, 0.34, 0.02)
-	var belly_col := Color(1.0, 0.86, 0.56)
-	var fin_col := Color(1.0, 0.54, 0.06)
-	var tail_col := fin_col
-	var body_scale := Vector3(0.74, 0.92, 1.40)
-	var tail_scale := Vector3(0.13, 0.62, 1.34)
-	var dorsal_scale := Vector3(0.14, 0.72, 1.18)
-	var eye_scale: float = 1.0
-
-	match fish_id:
-		"calico":
-			body_col = Color(0.97, 0.95, 0.90)
-			belly_col = Color(1.0, 0.98, 0.94)
-			fin_col = Color(1.0, 0.44, 0.08)
-			tail_col = Color(0.98, 0.88, 0.76)
-		"lemon":
-			body_col = Color(1.0, 0.86, 0.08)
-			belly_col = Color(1.0, 0.96, 0.68)
-			fin_col = Color(1.0, 0.92, 0.34)
-			tail_col = fin_col
-		"redcap":
-			body_col = Color(0.98, 0.98, 1.0)
-			belly_col = Color(0.92, 0.95, 0.98)
-			fin_col = Color(0.95, 0.97, 1.0)
-			tail_col = fin_col
-		"black_moor":
-			body_col = Color(0.10, 0.09, 0.13)
-			belly_col = Color(0.26, 0.20, 0.14)
-			fin_col = Color(0.14, 0.12, 0.18)
-			tail_col = Color(0.22, 0.18, 0.24)
-			body_scale = Vector3(0.84, 0.98, 1.32)
-			tail_scale = Vector3(0.13, 0.82, 1.65)
-			eye_scale = 1.48
-		"puffy_eye":
-			body_col = Color(1.0, 0.56, 0.14)
-			belly_col = Color(1.0, 0.90, 0.68)
-			fin_col = Color(1.0, 0.72, 0.32)
-			tail_col = Color(1.0, 0.80, 0.48)
-			body_scale = Vector3(0.88, 0.98, 1.28)
-			tail_scale = Vector3(0.13, 0.88, 1.72)
-		"betta":
-			body_col = Color(0.56, 0.10, 0.72)
-			belly_col = Color(0.22, 0.32, 0.88)
-			fin_col = Color(0.96, 0.16, 0.48)
-			tail_col = Color(0.84, 0.18, 0.82)
-			body_scale = Vector3(0.56, 0.78, 1.52)
-			tail_scale = Vector3(0.12, 1.15, 2.05)
-			dorsal_scale = Vector3(0.13, 1.08, 1.55)
-		"clownfish":
-			body_col = Color(1.0, 0.38, 0.04)
-			belly_col = Color(1.0, 0.52, 0.14)
-			fin_col = Color(1.0, 0.46, 0.06)
-			tail_col = fin_col
-			body_scale = Vector3(0.68, 0.86, 1.36)
-		"blue_tang":
-			body_col = Color(0.08, 0.38, 0.96)
-			belly_col = Color(0.18, 0.56, 1.0)
-			fin_col = Color(0.10, 0.42, 0.95)
-			tail_col = Color(1.0, 0.90, 0.08)
-			body_scale = Vector3(0.52, 1.04, 1.36)
-
-	var body_mat := _make_fish_mat(body_col, 0.28, 0.24)
-	_fish_body_mat = body_mat
-	_fish_body_base_em = body_col
-	var belly_mat := _make_fish_mat(belly_col, 0.16, 0.28)
-	var fin_mat := _make_fish_mat(fin_col, 0.24, 0.22, 1.0, true)
-	var tail_mat := _make_fish_mat(tail_col, 0.26, 0.22, 1.0, true)
-	var eye_white_mat := _make_fish_mat(Color(1.0, 1.0, 1.0), 0.14, 0.08)
-	var eye_black_mat := _make_fish_mat(Color(0.03, 0.04, 0.06), 0.0, 0.05)
-
-	var sp := SphereMesh.new()
-	sp.radius = 0.33
-	sp.height = 0.66
-	sp.radial_segments = 20
-	sp.rings = 12
-
-	var body := MeshInstance3D.new()
-	body.mesh = sp
-	body.material_override = body_mat
-	body.scale = body_scale
-	body.position = Vector3(0.0, 0.02, -0.05)
-	fish_body_pivot.add_child(body)
-
-	var belly := MeshInstance3D.new()
-	belly.mesh = sp
-	belly.material_override = belly_mat
-	belly.scale = Vector3(body_scale.x * 0.78, body_scale.y * 0.56, body_scale.z * 0.76)
-	belly.position = Vector3(0.0, -0.12, -0.07)
-	fish_body_pivot.add_child(belly)
-
-	var snout := MeshInstance3D.new()
-	snout.mesh = sp
-	snout.material_override = body_mat
-	snout.scale = Vector3(0.32, 0.28, 0.34)
-	snout.position = Vector3(0.0, -0.02, -0.46)
-	fish_body_pivot.add_child(snout)
-
-	# Species-specific signature markings & features!
-	if fish_id == "calico":
-		var spot_o := _make_fish_mat(Color(1.0, 0.36, 0.04), 0.24)
-		var spot_b := _make_fish_mat(Color(0.08, 0.08, 0.10), 0.04)
-		for sd in [
-			[Vector3(-0.14, 0.12, -0.12), Vector3(0.45, 0.42, 0.58), spot_o],
-			[Vector3(0.15, 0.08, 0.08), Vector3(0.42, 0.38, 0.55), spot_o],
-			[Vector3(-0.13, 0.02, 0.14), Vector3(0.36, 0.34, 0.42), spot_b],
-			[Vector3(0.14, 0.14, -0.16), Vector3(0.34, 0.32, 0.40), spot_b],
-		]:
-			var sm := MeshInstance3D.new()
-			sm.mesh = sp
-			sm.material_override = sd[2]
-			sm.position = sd[0]
-			sm.scale = sd[1]
-			fish_body_pivot.add_child(sm)
-	elif fish_id == "redcap":
-		# Iconic bright crimson crown wen cap on head!
-		var cap_mat := _make_fish_mat(Color(0.96, 0.08, 0.12), 0.32, 0.20)
-		var cap := MeshInstance3D.new()
-		cap.mesh = sp
-		cap.material_override = cap_mat
-		cap.position = Vector3(0.0, 0.24, -0.25)
-		cap.scale = Vector3(0.56, 0.42, 0.56)
-		fish_body_pivot.add_child(cap)
-	elif fish_id == "puffy_eye":
-		# Iconic translucent pale-gold/aqua cheek sacs tucked cleanly BENEATH normal-sized sleek eyes!
-		var puff_mat := _make_fish_mat(Color(0.92, 0.94, 0.82), 0.24, 0.06, 0.70)
-		for side in [-1.0, 1.0]:
-			var puff := MeshInstance3D.new()
-			puff.mesh = sp
-			puff.material_override = puff_mat
-			puff.position = Vector3(side * 0.27, -0.085, -0.31)
-			puff.scale = Vector3(0.38, 0.34, 0.42)
-			fish_body_pivot.add_child(puff)
-	elif fish_id == "clownfish":
-		# Crisp white & black vertical clownfish bands!
-		var w_band := _make_fish_mat(Color(0.99, 0.99, 1.0), 0.22, 0.22)
-		var b_band := _make_fish_mat(Color(0.05, 0.05, 0.07), 0.0, 0.25)
-		for z_b in [-0.22, 0.04, 0.26]:
-			var bm := MeshInstance3D.new()
-			bm.mesh = sp
-			bm.material_override = b_band
-			bm.position = Vector3(0.0, 0.02, z_b)
-			bm.scale = Vector3(body_scale.x * 1.03, body_scale.y * 1.01, 0.28)
-			fish_body_pivot.add_child(bm)
-			var wm := MeshInstance3D.new()
-			wm.mesh = sp
-			wm.material_override = w_band
-			wm.position = Vector3(0.0, 0.02, z_b)
-			wm.scale = Vector3(body_scale.x * 1.05, body_scale.y * 1.03, 0.20)
-			fish_body_pivot.add_child(wm)
-	elif fish_id == "blue_tang":
-		# Classic black palette marking along upper flanks!
-		var pal_mat := _make_fish_mat(Color(0.04, 0.05, 0.08), 0.0, 0.22)
-		var pal := MeshInstance3D.new()
-		pal.mesh = sp
-		pal.material_override = pal_mat
-		pal.position = Vector3(0.0, 0.14, 0.02)
-		pal.scale = Vector3(body_scale.x * 1.06, 0.44, 0.88)
-		fish_body_pivot.add_child(pal)
-
-	# Sleek, naturally proportioned fish eyes (with species-authentic Black Moor telescope sockets & Bubble-Eye cheek sacs!)
-	var ex_off: float = body_scale.x * 0.285
-	var iris_gold_mat := _make_fish_mat(Color(0.98, 0.88, 0.62), 0.14, 0.12)
-	var catchlight_mat := _make_fish_mat(Color(1.0, 1.0, 1.0), 0.45, 0.04)
-	if fish_id == "black_moor":
-		# Velvety jet-black protruding telescope eye-sockets with inset golden-amber iris ring & glossy dark pupil!
-		var sock_mat := _make_fish_mat(Color(0.06, 0.055, 0.08), 0.02, 0.36)
-		var amber_mat := _make_fish_mat(Color(0.94, 0.68, 0.20), 0.22, 0.12)
-		var sock_sp := SphereMesh.new()
-		sock_sp.radius = 0.082
-		sock_sp.height = 0.164
-		var iris_sp := SphereMesh.new()
-		iris_sp.radius = 0.054
-		iris_sp.height = 0.108
-		var pup_bm := SphereMesh.new()
-		pup_bm.radius = 0.040
-		pup_bm.height = 0.080
-		var glint_sp := SphereMesh.new()
-		glint_sp.radius = 0.015
-		glint_sp.height = 0.030
-		for side in [-1.0, 1.0]:
-			var sk := MeshInstance3D.new()
-			sk.mesh = sock_sp
-			sk.material_override = sock_mat
-			sk.scale = Vector3(1.18, 0.96, 1.06)
-			sk.position = Vector3(side * (ex_off + 0.042), 0.08, -0.29)
-			fish_body_pivot.add_child(sk)
-			var ir := MeshInstance3D.new()
-			ir.mesh = iris_sp
-			ir.material_override = amber_mat
-			ir.position = Vector3(side * (ex_off + 0.086), 0.08, -0.31)
-			fish_body_pivot.add_child(ir)
-			var ep := MeshInstance3D.new()
-			ep.mesh = pup_bm
-			ep.material_override = eye_black_mat
-			ep.position = Vector3(side * (ex_off + 0.104), 0.08, -0.322)
-			fish_body_pivot.add_child(ep)
-			var gl := MeshInstance3D.new()
-			gl.mesh = glint_sp
-			gl.material_override = catchlight_mat
-			gl.position = Vector3(side * (ex_off + 0.118), 0.098, -0.338)
-			fish_body_pivot.add_child(gl)
-	else:
-		# Sleek, smaller, naturally proportioned eyes seated cleanly into the head
-		var iris_sp := SphereMesh.new()
-		iris_sp.radius = 0.052
-		iris_sp.height = 0.104
-		var pup_sp := SphereMesh.new()
-		pup_sp.radius = 0.036
-		pup_sp.height = 0.072
-		var glint_sp := SphereMesh.new()
-		glint_sp.radius = 0.014
-		glint_sp.height = 0.028
-		for side in [-1.0, 1.0]:
-			var ew := MeshInstance3D.new()
-			ew.mesh = iris_sp
-			ew.material_override = iris_gold_mat
-			ew.position = Vector3(side * (ex_off - 0.012), 0.085, -0.305)
-			fish_body_pivot.add_child(ew)
-			var ep := MeshInstance3D.new()
-			ep.mesh = pup_sp
-			ep.material_override = eye_black_mat
-			ep.position = Vector3(side * (ex_off + 0.016), 0.085, -0.328)
-			fish_body_pivot.add_child(ep)
-			var gl := MeshInstance3D.new()
-			gl.mesh = glint_sp
-			gl.material_override = catchlight_mat
-			gl.position = Vector3(side * (ex_off + 0.028), 0.100, -0.344)
-			fish_body_pivot.add_child(gl)
-
-	# Sleek curved dorsal & pectoral fins
-	var fin_oval := SphereMesh.new()
-	fin_oval.radius = 0.21
-	fin_oval.height = 0.42
-	fin_oval.radial_segments = 16
-	fin_oval.rings = 8
-
-	var dorsal := MeshInstance3D.new()
-	dorsal.mesh = fin_oval
-	dorsal.material_override = fin_mat
-	dorsal.scale = Vector3(0.06, dorsal_scale.y * 0.85, dorsal_scale.z * 0.92)
-	dorsal.position = Vector3(0.0, 0.29, 0.04)
-	dorsal.rotation_degrees = Vector3(-22.0, 0.0, 0.0)
-	fish_body_pivot.add_child(dorsal)
-
-	if fish_id == "betta":
-		# Flowing ventral veil fin!
-		var ventral := MeshInstance3D.new()
-		ventral.mesh = fin_oval
-		ventral.material_override = tail_mat
-		ventral.scale = Vector3(0.055, 0.92, 1.42)
-		ventral.position = Vector3(0.0, -0.29, 0.08)
-		ventral.rotation_degrees = Vector3(20.0, 0.0, 0.0)
-		fish_body_pivot.add_child(ventral)
-
-	fin_left = MeshInstance3D.new()
-	fin_left.mesh = fin_oval
-	fin_left.material_override = fin_mat
-	fin_left.scale = Vector3(0.065, 0.42, 0.84)
-	fin_left.position = Vector3(-ex_off - 0.02, -0.07, -0.10)
-	fin_left.rotation_degrees = Vector3(12.0, -34.0, 26.0)
-	fish_body_pivot.add_child(fin_left)
-
-	fin_right = MeshInstance3D.new()
-	fin_right.mesh = fin_oval
-	fin_right.material_override = fin_mat
-	fin_right.scale = Vector3(0.065, 0.42, 0.84)
-	fin_right.position = Vector3(ex_off + 0.02, -0.07, -0.10)
-	fin_right.rotation_degrees = Vector3(12.0, 34.0, -26.0)
-	fish_body_pivot.add_child(fin_right)
-
-	# Sleek, paper-thin, properly oriented forked/flowing caudal tail fin (narrow at peduncle, flaring cleanly toward +Z rear!)
-	fish_tail_pivot = Node3D.new()
-	fish_tail_pivot.position = Vector3(0.0, 0.0, 0.36)
-	fish_body_pivot.add_child(fish_tail_pivot)
-
-	var tail_len: float = 0.50 * (tail_scale.z / 1.34)
-	var tail_h: float = 0.38 * (tail_scale.y / 0.62)
-	var fork_d: float = 0.28 if fish_id == "betta" else 0.40
-	var tail_fin_mat := _make_fish_mat(tail_col, 0.28, 0.18, 0.88, true)
-	var caudal := MeshInstance3D.new()
-	caudal.mesh = _build_caudal_fin_mesh(tail_len, tail_h, fork_d)
-	caudal.material_override = tail_fin_mat
-	fish_tail_pivot.add_child(caudal)
-
-	# Ensure ZERO fish sub-meshes cast harsh shadows onto the terrain!
-	_disable_shadows_recursive(fish_root)
-
-func _build_cherry_shrimp() -> void:
-	# Cute translucent coral-orange curved segmented cherry shrimp with whiskers & fan tail!
-	var sh_mat := _make_fish_mat(Color(1.0, 0.24, 0.16), 0.30, 0.16, 0.86)
-	var sh_deep := _make_fish_mat(Color(0.88, 0.12, 0.12), 0.26, 0.18, 0.92)
-	var whisk_mat := _make_fish_mat(Color(1.0, 0.72, 0.64), 0.18, 0.22)
-	var eye_mat := _make_fish_mat(Color(0.03, 0.03, 0.05), 0.0, 0.05)
-
-	var seg_sp := SphereMesh.new()
-	seg_sp.radius = 0.22
-	seg_sp.height = 0.44
-	seg_sp.radial_segments = 16
-	seg_sp.rings = 10
-
-	# Curved segmented shrimp carapace & abdomen
-	var segs: Array = [
-		[Vector3(0.0, 0.06, -0.30), Vector3(0.76, 0.80, 1.15), sh_deep],
-		[Vector3(0.0, 0.09, -0.06), Vector3(0.70, 0.76, 0.92), sh_mat],
-		[Vector3(0.0, 0.06, 0.14),  Vector3(0.60, 0.66, 0.85), sh_deep],
-		[Vector3(0.0, -0.01, 0.31), Vector3(0.46, 0.52, 0.78), sh_mat],
-	]
-	for sd in segs:
-		var m := MeshInstance3D.new()
-		m.mesh = seg_sp
-		m.material_override = sd[2]
-		m.position = sd[0]
-		m.scale = sd[1]
-		fish_body_pivot.add_child(m)
-
-	# Tiny glossy bead eyes on stalks + long curved whiskers/antennae!
-	var ey := SphereMesh.new()
-	ey.radius = 0.048
-	ey.height = 0.096
-	var wh := CylinderMesh.new()
-	wh.top_radius = 0.010
-	wh.bottom_radius = 0.016
-	wh.height = 0.62
-	for side in [-1.0, 1.0]:
-		var e := MeshInstance3D.new()
-		e.mesh = ey
-		e.material_override = eye_mat
-		e.position = Vector3(side * 0.14, 0.10, -0.50)
-		fish_body_pivot.add_child(e)
-		var ant := MeshInstance3D.new()
-		ant.mesh = wh
-		ant.material_override = sh_mat
-		ant.position = Vector3(side * 0.18, 0.14, -0.74)
-		ant.rotation = Vector3(1.18, side * 0.34, side * 0.25)
-		fish_body_pivot.add_child(ant)
-
-	# Flicking fan tail!
-	fish_tail_pivot = Node3D.new()
-	fish_tail_pivot.position = Vector3(0.0, -0.02, 0.44)
-	fish_body_pivot.add_child(fish_tail_pivot)
-	var fan_m := MeshInstance3D.new()
-	fan_m.mesh = _build_caudal_fin_mesh(0.34, 0.24, 0.22)
-	fan_m.material_override = sh_mat
-	fan_m.rotation = Vector3(0.0, 0.0, PI * 0.5)
-	fish_tail_pivot.add_child(fan_m)
-	_disable_shadows_recursive(fish_root)
+	var built: Dictionary = instantiate_fish_model(fish_id, 1.32)
+	var model_node := built["node"] as Node3D
+	if model_node != null:
+		fish_body_pivot.add_child(model_node)
+	_fish_anim_player = built["anim"] as AnimationPlayer
+	_fish_body_mat = built["mat"] as StandardMaterial3D
+	var bcol: Color = built["col"] as Color
+	_fish_body_base_em = bcol * 0.35
 
 func _disable_shadows_recursive(n: Node) -> void:
 	if n is GeometryInstance3D:
@@ -1188,10 +960,15 @@ func update_visual(dt: float, vel: Vector3, steer: float, grounded: bool, slammi
 	fish_root.position = Vector3(fish_x, fish_y, fish_z)
 	fish_root.rotation = Vector3(fish_pitch, fish_yaw, fish_roll)
 	var wag: float = sin(_swim_time * tail_freq)
-	fish_body_pivot.rotation.y = wag * 0.16
-	fish_tail_pivot.rotation.y = -wag * 0.56
-	fin_left.rotation.z = deg_to_rad(-24.0 + wag * 18.0)
-	fin_right.rotation.z = deg_to_rad(24.0 - wag * 18.0)
+	fish_body_pivot.rotation.y = wag * 0.11
+	if _fish_anim_player != null:
+		_fish_anim_player.speed_scale = clampf((0.95 + speed * 0.045) * tail_freq, 0.85, 3.2)
+	if fish_tail_pivot != null:
+		if fish_tail_pivot != null: fish_tail_pivot.rotation.y = -wag * 0.56
+	if fin_left != null:
+		fin_left.rotation.z = deg_to_rad(-24.0 + wag * 18.0)
+	if fin_right != null:
+		fin_right.rotation.z = deg_to_rad(24.0 - wag * 18.0)
 
 
 func trigger_crash_splatter() -> void:
@@ -1305,7 +1082,7 @@ func update_flop(dt: float, ground_y: float) -> void:
 				PI * 0.46 + sin(_flop_t * 19.0) * 0.34
 			)
 	if fish_tail_pivot != null:
-		fish_tail_pivot.rotation.y = sin(_flop_t * 36.0) * 0.78
+		if fish_tail_pivot != null: fish_tail_pivot.rotation.y = sin(_flop_t * 36.0) * 0.78
 
 func get_ejected_fish_pos() -> Vector3:
 	return _eject_pos if _crashed else global_position

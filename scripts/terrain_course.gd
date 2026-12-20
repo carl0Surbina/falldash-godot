@@ -32,6 +32,7 @@ const CORAL_BIOME_IDX: int = 4
 const SAKURA_BIOME_IDX: int = 5
 const METRO_BIOME_IDX: int = 6
 var start_biome_idx: int = 0
+var finale_start_d: float = 1e9
 
 var course_length: float = ZONE_LEN
 var finish_z: float = -ZONE_LEN
@@ -725,7 +726,7 @@ func _load_glb_props() -> void:
 		_glb_floating_city_scene = load("res://assets/models/floating_city.glb") as PackedScene
 
 	# Giant 2000s / Frutiger Aero interactive set-pieces (real CC-BY GLB models, see CREDITS.md)
-	for sp_key in ["duck", "beachball", "surfboard", "crt", "boombox"]:
+	for sp_key in ["duck", "beachball", "crt", "boombox"]:
 		var sm := _load_glb_setpiece_mesh("res://assets/models/setpiece_%s.glb" % sp_key)
 		if sm != null:
 			_setpiece_meshes[sp_key] = sm
@@ -2149,7 +2150,7 @@ func update_flying_beachballs(dt: float) -> void:
 func get_rideable_surface(x: float, y: float, z: float) -> Dictionary:
 	for r in rideables:
 		var kind: String = str(r.get("kind", ""))
-		if kind == "glass_ramp" or kind == "setpiece_surfboard":
+		if kind == "giant_palm":
 			# Oriented rectangular curved launch ramp check!
 			var rz: float = float(r["z"])
 			var half_len: float = float(r.get("half_len", 8.0))
@@ -3078,24 +3079,6 @@ func _spawn_colossal_setpiece_at(parent: Node3D, sp_key: String, sx: float, sz: 
 	parent.add_child(smi)
 
 	match sp_key:
-		"surfboard":
-			# Colossal ~36m glossy surfboard sky-ramp!
-			smi.position = Vector3(sx, sy + 2.4, sz)
-			smi.rotation = Vector3(deg_to_rad(19.0), deg_to_rad(90.0), deg_to_rad(3.0))
-			smi.scale = Vector3.ONE * 0.105
-			b_rideables.append({
-				"x": sx, "z": sz,
-				"base_y": sy + 0.6,
-				"rise_h": 9.4,
-				"top_y": sy + 10.0,
-				"half_w": 5.8,
-				"half_len": 16.5,
-				"radius": 17.0,
-				"launch_vy": 28.5,
-				"launch_boost": 15.0,
-				"kind": "setpiece_surfboard",
-				"is_ramp": true,
-			})
 		"beachball":
 			# Colossal ~15m glossy inflatable beach ball (punts flying into the sky on ANY hit!)
 			smi.position = Vector3(sx, sy + 6.4, sz)
@@ -3198,11 +3181,7 @@ func _spawn_flow_sequence(parent: Node3D, band_idx: int, d_start: float, d_end: 
 		if d2 < d_end - 22.0:
 			var x1: float = center_x(d1) + lane_shift
 			var x2: float = center_x(d2) + lane_shift * 0.85
-			# Occasional blue aqua-glass ramp highlight (rare, ~75% fewer!)
-			if (band_idx % 8 == 0) and not is_near_water(x1, -d1, 14.0) and _try_reserve_spot(occupied, adj_occupied, x1, -d1, 7.0, 14.0, "glass_ramp"):
-				_spawn_glass_ramp_at(parent, x1, -d1, 0.6, b_rideables)
-			if not is_near_water(x2, -d2, 14.0) and _try_reserve_spot(occupied, adj_occupied, x2, -d2, 6.5, 14.0, "aero_dome"):
-				_spawn_aero_dome_at(parent, x2, -d2, 1.35, b_rideables)
+			# v0.14.0: blue glass ramps & bubble bounce domes removed — clean natural crest into landmark & palm!
 			clear_zones.append(Vector2(d1 - 36.0, d2 + 42.0))
 			# Rare Hydro-Dash collectible floating cleanly at the apex between ramp & dome!
 			var dm: float = (d1 + d2) * 0.5
@@ -3219,11 +3198,11 @@ func _spawn_flow_sequence(parent: Node3D, band_idx: int, d_start: float, d_end: 
 					if not is_near_water(x_pl, -(d2 + 24.0), 14.0) and _try_reserve_spot(occupied, adj_occupied, x_pl, -(d2 + 24.0), 6.5, 14.0, "giant_palm"):
 						_spawn_giant_arching_palm_at(parent, x_pl, -(d2 + 24.0), deg_to_rad(-10.0), 8.2, b_rideables, rng)
 	elif seq_type == 1:
-		# SEQUENCE 2: Colossal 36m Surfboard Sky-Vault!
+		# SEQUENCE 2 (v0.14.0): Clean Giant Beach Ball / Scenic Landmark Pass (surfboards removed!)
 		var d1: float = maxf(76.0, d_start + 82.0)
 		var x1: float = center_x(d1) + lane_shift * 0.6
-		if not is_near_water(x1, -d1, 16.0) and _try_reserve_spot(occupied, adj_occupied, x1, -d1, 10.5, 16.0, "surfboard"):
-			_spawn_colossal_setpiece_at(parent, "surfboard", x1, -d1, b_rideables, rng)
+		if not is_near_water(x1, -d1, 16.0) and _try_reserve_spot(occupied, adj_occupied, x1, -d1, 9.5, 16.0, "setpiece"):
+			_spawn_colossal_setpiece_at(parent, "beachball" if not is_desert_band else "boombox", x1, -d1, b_rideables, rng)
 		clear_zones.append(Vector2(d1 - 40.0, d1 + 96.0))
 		# Optional scenic colossal landmark framing the outer vista (~26m off-center)
 		var d_bg: float = d_start + 178.0
@@ -3244,11 +3223,7 @@ func _spawn_flow_sequence(parent: Node3D, band_idx: int, d_start: float, d_end: 
 				_spawn_giant_arching_palm_at(parent, x1, -d1, deg_to_rad(8.0), 7.8, b_rideables, rng)
 			if not is_near_water(x2, -d2, 14.0):
 				_spawn_giant_arching_palm_at(parent, x2, -d2, deg_to_rad(-6.0), 8.6, b_rideables, rng)
-		else:
-			# In Golden Desert, use colossal tilted surfboard!
-			_spawn_colossal_setpiece_at(parent, "surfboard", x2, -d2, b_rideables, rng)
-		if d3 < d_end - 18.0 and not is_near_water(x3, -d3, 14.0):
-			_spawn_aero_dome_at(parent, x3, -d3, 1.35, b_rideables)
+		# v0.14.0: surfboards & bubble trampolines removed!
 		clear_zones.append(Vector2(d1 - 36.0, d3 + 40.0))
 		# Rare Hydro-Dash collectible every 2nd cycle
 		if (band_idx % 8) == 2:

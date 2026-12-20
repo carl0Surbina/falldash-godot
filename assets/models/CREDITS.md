@@ -63,3 +63,15 @@ No butterfly model came with these packs.
 | water_fountain.glb | Water fountain made in Blocks | The Sabby Life | https://poly.pizza/m/cZoDn3K30Vd | CC-BY 3.0 — "Water fountain made in Blocks" by The Sabby Life |
 | potted_plant.glb | Potted Plant | sirkitree | https://poly.pizza/m/1knpR8NBqdZ | CC-BY 3.0 — "Potted Plant" by sirkitree |
 | floating_city.glb | Floating City | Mikael Ganehag Brorsson | https://poly.pizza/m/cUH5C6XcOhz | CC-BY 3.0 — "Floating City" by Mikael Ganehag Brorsson |
+
+## Distinct 3D Playable Fish & Dark Cavern Finale Models (v0.14.0)
+
+All 10 playable fish species and cave/sanctuary props below are real artist-made CC0 1.0 Public Domain assets by Quaternius.
+
+| File | Model | Author | Source | License |
+| --- | --- | --- | --- | --- |
+| fish/Goldfish.glb, fish/Koi.glb, fish/Clownfish.glb, fish/BlueTang.glb, fish/Betta.glb, fish/Puffer.glb, fish/MoorishIdol.glb, fish/Lionfish.glb, fish/Shark.glb, fish/Anglerfish.glb | Cute Fish Pack (10 distinct animated species) | Quaternius | https://quaternius.com / https://poly.pizza/bundle/Animated-Fish-Bundle-44zhHN1UbT (glTF mirror: https://github.com/trebeljahr/quaternius-showcase) | CC0 1.0 Public Domain |
+| cave/mushroom.glb | Stylized Mushroom (Platformer Pack) | Quaternius | https://quaternius.com (glTF mirror: https://github.com/trebeljahr/quaternius-showcase) | CC0 1.0 Public Domain |
+| cave/bat.glb | Animated Flying Bat (Ultimate Monsters Pack) | Quaternius | https://quaternius.com / https://poly.pizza/m/hNO9XvjlKa (glTF mirror: https://github.com/g0ddest/renethack) | CC0 1.0 Public Domain |
+| cave/lilypad.glb | Lilypad (Nature Pack) | Quaternius | https://quaternius.com (glTF mirror: https://github.com/trebeljahr/quaternius-showcase) | CC0 1.0 Public Domain |
+| cave/cave_rock.glb | Dungeon Cave Rock (Modular Dungeon Pack) | Quaternius | https://quaternius.com (glTF mirror: https://github.com/trebeljahr/quaternius-showcase) | CC0 1.0 Public Domain |

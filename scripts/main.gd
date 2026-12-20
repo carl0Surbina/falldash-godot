@@ -5,21 +5,28 @@ const JUMP_V: float = 12.2
 const SLAM_GRAVITY_MULT: float = 9.8
 const SLAM_DOWN_V: float = -88.0
 const SLAM_INITIAL_KICK: float = -34.0
-const DASH_BOOST: float = 11.5
+const DASH_BOOST: float = 9.78
 const DASH_COOLDOWN: float = 2.5
 const STEER_MAX_LAT: float = 33.0
 const GROUND_FRICTION: float = 0.036
 const AIR_DRAG: float = 0.005
-const MIN_SPEED: float = 14.0
-const PERFECT_BOOST: float = 14.5
+const MIN_SPEED: float = 11.9
+const PERFECT_BOOST: float = 12.32
 const PERFECT_ANGLE_DEG: float = 20.0
 const GOOD_ANGLE_DEG: float = 36.0
 const MAX_CREST_LAUNCH_VY: float = 24.5
 const BASE__max_hp: int = 1
 const SETTINGS_PATH: String = "user://falldash_settings.cfg"
-const SKIM_MIN_SPEED_KMH: float = 120.0
+const SKIM_MIN_SPEED_KMH: float = 102.0
 
 var course: TerrainCourse
+var finale: CavernFinale
+var _loading_timer: float = 0.0
+var _loading_built: bool = false
+var _spiral_u: float = 0.0
+var _cam_roll: float = 0.0
+var _finale_victory_t: float = 0.0
+var _finale_ramp_cd: float = 0.0
 var skyline: EcoSkyline
 var droplet: PlayerDroplet
 var audio: AudioManager
@@ -401,6 +408,8 @@ func _setup_environment() -> void:
 func _setup_nodes() -> void:
 	course = TerrainCourse.new()
 	add_child(course)
+	finale = CavernFinale.new()
+	add_child(finale)
 
 	skyline = EcoSkyline.new()
 	add_child(skyline)
@@ -450,7 +459,7 @@ func _setup_nodes() -> void:
 	droplet.fish_leaped.connect(func() -> void: audio.play_fish_leap())
 	droplet.fish_reentered.connect(func() -> void: audio.play_fish_reentry())
 
-func _update_biome_atmosphere(player_d: float) -> String:
+func _update_biome_atmosphere(player_d: float, allow_music_change: bool = true) -> String:
 	var zlen: float = TerrainCourse.ZONE_LEN
 	var d_clamped: float = maxf(0.0, player_d)
 	var zone_idx: int = int(floor(d_clamped / zlen))
@@ -493,7 +502,7 @@ func _update_biome_atmosphere(player_d: float) -> String:
 	if _sun:
 		_sun.light_color = (b_a["sun"] as Color).lerp(b_b["sun"], st)
 
-	if audio != null:
+	if audio != null and allow_music_change:
 		audio.set_biome_music(idx_a)
 	if _sakura_petals != null:
 		_sakura_petals.emitting = bool(BIOMES[idx_a].get("is_sakura", false))
@@ -632,14 +641,9 @@ func _on_fish_selected(fish_id: String) -> void:
 	_save_settings()
 
 func _on_level_selected(biome_idx: int) -> void:
+	# v0.14.0: Do NOT switch music or rebuild/load chunks in the menu!
+	# Loading + music switch happens smoothly on the Slope-Guide Loading Screen when START is pressed.
 	_start_biome_idx = clampi(biome_idx, 0, BIOMES.size() - 1)
-	course.start_biome_idx = _start_biome_idx
-	if audio != null:
-		audio.set_biome_music(_start_biome_idx)
-	if _state == "title":
-		course.build_stage(1)
-		_attract_d = 25.0
-		_update_biome_atmosphere(_attract_d)
 
 func _on_switch_fish_pressed() -> void:
 	droplet.reset_from_crash()
@@ -648,13 +652,17 @@ func _on_switch_fish_pressed() -> void:
 	hud.set_selected_fish(_selected_fish)
 	hud.show_title()
 
-func _start_new_run() -> void:
+func _start_new_run(instant: bool = false) -> void:
 	_stage_num = 1
 	_coins = 0
 	_max_hp = BASE__max_hp
 	_hp = BASE__max_hp
 	_prism_shields = 0
 	_fov_kick = 0.0
+	_spiral_u = 0.0
+	_cam_roll = 0.0
+	_finale_victory_t = 0.0
+	_finale_ramp_cd = 0.0
 	hud.calibrate_tilt(false)
 	_invuln_timer = 0.0
 	_crash_timer = 0.0
@@ -664,22 +672,35 @@ func _start_new_run() -> void:
 	_stats = Perks.make_base_stats()
 	droplet.reset_from_crash()
 	droplet.set_fish_type(_selected_fish)
-	_begin_stage(_stage_num)
+	if instant or _screenshot_path != "":
+		_begin_stage(_stage_num)
+	else:
+		_state = "loading"
+		_loading_timer = 0.0
+		_loading_built = false
+		hud.show_loading_screen(str(BIOMES[_start_biome_idx]["name"]))
 
 func _begin_stage(stage_num: int) -> void:
 	_stage_num = stage_num
 	_next_gate_d = TerrainCourse.ZONE_LEN
 	_last_biome_idx = 0
 	course.start_biome_idx = _start_biome_idx
+	var zones_to_metro: int = (TerrainCourse.METRO_BIOME_IDX - _start_biome_idx + BIOMES.size()) % BIOMES.size()
+	var fin_d: float = float(zones_to_metro) * TerrainCourse.ZONE_LEN + 2600.0
+	course.finale_start_d = fin_d
+	course.visible = true
+	skyline.visible = true
 	course.build_endless_run(stage_num)
+	if finale != null:
+		finale.build_finale(fin_d, course.center_x(fin_d), course.height_at(course.center_x(fin_d), -fin_d))
 	var bname: String = _update_biome_atmosphere(0.0)
 	hud.show_biome_banner(bname)
 	audio.set_bgm_ducked(false)
 	var start_x: float = course.center_x(0.0)
 	var start_y: float = course.surface_height_at(start_x, 0.0)
 	_pos = Vector3(start_x, start_y, 0.0)
-	_vel = Vector3(0.0, 0.0, -18.0)
-	_speed = 18.0
+	_vel = Vector3(0.0, 0.0, -15.3)
+	_speed = 15.3
 	_lat_vel = 0.0
 	_grounded = true
 	_slamming = false
@@ -759,6 +780,10 @@ func _process(delta: float) -> void:
 
 	if _state == "title":
 		_update_attract(dt)
+	elif _state == "loading":
+		_update_loading(dt)
+	elif _state == "finale_victory":
+		_update_finale_victory(dt)
 	elif _state == "crashing":
 		_update_crashing(dt)
 	elif _state == "tutorial":
@@ -841,6 +866,15 @@ func _update_crashing(dt: float) -> void:
 func _update_gameplay(dt: float) -> void:
 	if _invuln_timer > 0.0:
 		_invuln_timer = maxf(0.0, _invuln_timer - dt)
+	if _finale_ramp_cd > 0.0:
+		_finale_ramp_cd = maxf(0.0, _finale_ramp_cd - dt)
+	if finale != null and finale.built:
+		finale.animate(dt)
+		var cur_d_fin: float = maxf(0.0, -_pos.z)
+		_apply_finale_atmosphere(cur_d_fin)
+		if finale.is_in_finale(cur_d_fin):
+			_update_finale_gameplay(dt)
+			return
 
 	var sub_dt: float = 1.0 / 120.0
 	var rem: float = dt
@@ -1198,7 +1232,7 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 		var slope: float = course.surface_slope_at(_pos.x, _pos.z)
 		var accel_down: float = -GRAVITY * slope * 1.12
 		var skim_mult: float = float(_stats.get("skim_speed", 1.0))
-		var base_push: float = (7.0 * skim_mult if _on_frozen_ice else (4.2 * float(_stats["accel"]) * (skim_mult if _fast_skimming else 1.0))) if (_speed < 24.0 or _on_frozen_ice or _fast_skimming) else 0.0
+		var base_push: float = (5.95 * skim_mult if _on_frozen_ice else (3.57 * float(_stats["accel"]) * (skim_mult if _fast_skimming else 1.0))) if (_speed < 20.4 or _on_frozen_ice or _fast_skimming) else 0.0
 		var fric_rate: float = GROUND_FRICTION * (0.08 if _on_frozen_ice else (0.18 if _fast_skimming else (0.75 if _in_water else 1.0)))
 		_speed += (accel_down + base_push - _speed * fric_rate) * dt
 
@@ -1224,7 +1258,7 @@ func _physics_step(dt: float, steer: float, slam_held: bool, jump_pressed: bool,
 
 		var g_surf_y: float = course.surface_height_at(_pos.x, _pos.z)
 		var r_hit: Dictionary = {} if slam_held else course.get_rideable_surface(_pos.x, g_surf_y + 0.5, _pos.z)
-		if not r_hit.is_empty() and (bool(r_hit.get("is_ramp", false)) or bool(r_hit.get("is_dome", false)) or bool(r_hit.get("is_bouncy", false))):
+		if not r_hit.is_empty() and (bool(r_hit.get("is_ramp", false)) or bool(r_hit.get("is_bouncy", false))):
 			_apply_rideable_launch(r_hit)
 			return
 		_pos.y = g_surf_y
@@ -1372,7 +1406,7 @@ func _apply_rideable_launch(hit: Dictionary) -> void:
 	if kind == "aero_dome" or kind == "setpiece_beachball" or kind == "setpiece_duck":
 		course.trigger_dome_bounce_fx(hit)
 		audio.play_aero_bounce()
-	elif kind == "glass_ramp" or kind == "setpiece_surfboard":
+	elif kind == "giant_palm":
 		audio.play_glass_ramp()
 	else:
 		audio.play_bounce()
@@ -1481,3 +1515,233 @@ func _compute_alignment_score() -> float:
 	if slope < -0.05 and angle_deg < perf_thresh:
 		return clampf(1.0 - (angle_deg / maxf(1.0, perf_thresh)) * 0.30, 0.68, 1.0)
 	return clampf((GOOD_ANGLE_DEG - angle_deg) / maxf(1.0, GOOD_ANGLE_DEG) * 0.40 - 0.12, -0.35, 0.35)
+
+
+func _update_loading(dt: float) -> void:
+	_loading_timer += dt
+	if not _loading_built and _loading_timer >= 0.06:
+		_loading_built = true
+		_begin_stage(_stage_num)
+		_state = "loading"
+		hud.show_loading_screen(str(BIOMES[_start_biome_idx]["name"]))
+		if audio != null:
+			audio.set_biome_music(_start_biome_idx)
+	var pct: float = clampf(_loading_timer / 1.35, 0.12, 1.0)
+	hud.set_loading_progress(pct)
+	if _loading_built and _loading_timer >= 1.35:
+		hud.hide_loading_screen()
+		hud.show_gameplay()
+		_state = "play"
+
+func _apply_finale_atmosphere(d: float) -> void:
+	if finale == null or not finale.built:
+		return
+	var dark: float = finale.get_darkness_factor(d)
+	var in_deep: bool = (d >= finale.start_d + 16.0)
+	if course != null:
+		course.visible = not in_deep
+	if skyline != null:
+		skyline.visible = not in_deep
+	if dark <= 0.001:
+		if _sun:
+			_sun.light_energy = 1.45
+		if _env:
+			_env.ambient_light_energy = 0.65
+		return
+	var cave_dark := Color(0.02, 0.03, 0.07)
+	var cave_fog := Color(0.03, 0.06, 0.12)
+	if _sky_mat:
+		_sky_mat.set_shader_parameter("zenith_color", (_sky_mat.get_shader_parameter("zenith_color") as Color).lerp(cave_dark, dark))
+		_sky_mat.set_shader_parameter("mid_sky_color", (_sky_mat.get_shader_parameter("mid_sky_color") as Color).lerp(cave_dark, dark))
+		_sky_mat.set_shader_parameter("horizon_color", (_sky_mat.get_shader_parameter("horizon_color") as Color).lerp(cave_fog, dark))
+		_sky_mat.set_shader_parameter("ground_bounce", (_sky_mat.get_shader_parameter("ground_bounce") as Color).lerp(cave_dark, dark))
+	if _env:
+		_env.fog_light_color = _env.fog_light_color.lerp(cave_fog, dark)
+		_env.ambient_light_energy = lerpf(0.65, 0.24, dark)
+	if _sun:
+		_sun.light_energy = lerpf(1.45, 0.22, dark)
+
+func _trigger_finale_fall_gameover() -> void:
+	_state = "gameover"
+	_fast_skimming = false
+	_in_water = false
+	audio.play_crash_bubble_pop()
+	audio.set_bgm_ducked(true)
+	audio.update_continuous_loops(0.1, 0.0, false, false, false)
+	hud.update_speed_lines(0.0, 0.0, 0.0)
+	hud.show_gameover(_stage_num, _coins, int(round(maxf(0.0, -_pos.z))))
+
+func _update_finale_gameplay(dt: float) -> void:
+	var steer: float = hud.steer_value
+	var slam_held: bool = hud.drop_held
+	var cur_d: float = maxf(0.0, -_pos.z)
+	var fr: Dictionary = finale.sample_track_frame(cur_d)
+	if not bool(fr.get("active", false)):
+		return
+
+	var fd: float = float(fr["fd"])
+	var phase: String = str(fr["phase"])
+	var center: Vector3 = fr["center"]
+	var right: Vector3 = fr["right"]
+	var up: Vector3 = fr["up"]
+	var hw: float = float(fr["half_w"])
+	var bank: float = float(fr["bank_rad"])
+	var has_floor: bool = bool(fr["has_floor"])
+
+	if fd >= CavernFinale.LAKE_ENTRY_FD:
+		_state = "finale_victory"
+		_finale_victory_t = 0.0
+		_cam_roll = 0.0
+		_pos = finale.get_lake_center() + Vector3(0.0, 0.35, 14.0)
+		droplet.global_position = _pos
+		droplet.trigger_water_splash(1.1)
+		audio.play_water_splash(1.1)
+		audio.play_ring()
+		hud.update_speed_lines(0.0, 0.0, 0.0)
+		hud.show_finale_victory(_coins, int(round(cur_d)))
+		return
+
+	if phase == "spiral":
+		if fd < CavernFinale.SPIRAL_START_FD + 26.0:
+			_speed = maxf(_speed, 30.0)
+		else:
+			_speed = clampf(_speed + (2.4 if not slam_held else 4.2) * dt - _speed * 0.018 * dt, 12.0, float(_stats["top_speed"]))
+		_pos.z -= _speed * dt
+		_spiral_u += steer * STEER_MAX_LAT * 0.55 * dt
+		if absf(_spiral_u) > hw + 0.65 or (bank > deg_to_rad(105.0) and _speed < 15.0):
+			_trigger_finale_fall_gameover()
+			return
+		var fr_next: Dictionary = finale.sample_track_frame(-_pos.z)
+		var c2: Vector3 = fr_next["center"]
+		var rt2: Vector3 = fr_next["right"]
+		var up2: Vector3 = fr_next["up"]
+		var bank2: float = float(fr_next["bank_rad"])
+		_pos = c2 + rt2 * _spiral_u + up2 * 0.85
+		_vel = Vector3(0.0, 0.0, -_speed)
+		_grounded = true
+		droplet.global_position = _pos
+		droplet.update_visual(dt, _vel, steer, true, false, false, _pos.y, false, 0.0, false, 0.0, up2)
+		_cam_roll = lerpf(_cam_roll, bank2 * 0.72, minf(1.0, dt * 6.5))
+		var cam_target: Vector3 = _pos + up2 * 5.2 + Vector3(0.0, 0.0, 12.2)
+		var look_target: Vector3 = c2 + up2 * 1.4 + Vector3(0.0, 0.0, -24.0)
+		_cam_pos = _cam_pos.lerp(cam_target, minf(1.0, dt * 8.0))
+		_cam_look = _cam_look.lerp(look_target, minf(1.0, dt * 10.0))
+		cam.global_position = _cam_pos
+		var cam_up: Vector3 = Vector3(-sin(_cam_roll), cos(_cam_roll), 0.0).normalized()
+		if _cam_pos.distance_squared_to(_cam_look) > 0.01:
+			cam.look_at(_cam_look, cam_up)
+		hud.update_stats(_stage_num, clampf(fd / CavernFinale.TOTAL_LEN, 0.0, 1.0), int(round(_speed * 3.6)), _coins, 0.0)
+		return
+
+	_cam_roll = lerpf(_cam_roll, 0.0, minf(1.0, dt * 6.0))
+	var target_lat: float = steer * STEER_MAX_LAT * 0.72
+	_lat_vel = lerpf(_lat_vel, target_lat, minf(1.0, dt * 11.0))
+	_speed = clampf(_speed + (3.2 if _grounded else -0.4) * dt, MIN_SPEED, float(_stats["top_speed"]))
+	_pos.z -= _speed * dt
+	_pos.x += _lat_vel * dt
+
+	var fr2: Dictionary = finale.sample_track_frame(-_pos.z)
+	var c_now: Vector3 = fr2["center"]
+	var hw_now: float = float(fr2["half_w"])
+	var has_fl: bool = bool(fr2["has_floor"])
+	var on_path: bool = has_fl and absf(_pos.x - c_now.x) <= hw_now + 0.55
+
+	if _grounded:
+		if not on_path:
+			_grounded = false
+			_vel.y = -2.0
+		else:
+			_pos.y = c_now.y
+			_vel.y = 0.0
+			_spiral_u = clampf(_pos.x - c_now.x, -hw_now, hw_now)
+			var rhit: Dictionary = fr2["ramp_hit"]
+			if not rhit.is_empty() and _finale_ramp_cd <= 0.0:
+				_finale_ramp_cd = 0.42
+				_grounded = false
+				_vel.y = float(rhit["launch_vy"])
+				_speed = minf(float(_stats["top_speed"]) * 1.18, _speed + float(rhit["launch_boost"]))
+				_fov_kick = minf(10.0, _fov_kick + 5.0)
+				droplet.trigger_boost_flash()
+				audio.play_glass_ramp()
+				hud.show_toast("RAMP %d/3!" % int(rhit["idx"]))
+	else:
+		var g_mult: float = 2.6 if slam_held else 0.92
+		_vel.y -= GRAVITY * g_mult * dt
+		_pos.y += _vel.y * dt
+		if on_path and _pos.y <= c_now.y + 0.35 and _vel.y <= 2.0:
+			_pos.y = c_now.y
+			_vel.y = 0.0
+			_grounded = true
+			_spiral_u = clampf(_pos.x - c_now.x, -hw_now, hw_now)
+			if slam_held:
+				_speed = minf(float(_stats["top_speed"]) * 1.15, _speed + 5.5)
+				hud.show_toast("CLEAN LANDING!")
+		elif _pos.y < c_now.y - 7.5:
+			_trigger_finale_fall_gameover()
+			return
+
+	_vel.x = _lat_vel
+	_vel.z = -_speed
+	droplet.global_position = _pos
+	droplet.update_visual(dt, _vel, steer, _grounded, slam_held, false, c_now.y, false, 0.0, false, 0.0, Vector3.UP)
+	_update_camera(dt, steer)
+	hud.update_stats(_stage_num, clampf(fd / CavernFinale.TOTAL_LEN, 0.0, 1.0), int(round(_speed * 3.6)), _coins, 0.0)
+
+func _update_finale_victory(dt: float) -> void:
+	_finale_victory_t += dt
+	if finale != null and finale.built:
+		finale.animate(dt)
+		_apply_finale_atmosphere(finale.start_d + CavernFinale.LAKE_CENTER_FD)
+		var lc: Vector3 = finale.get_lake_center()
+		var ang: float = _finale_victory_t * 0.24 + 0.55
+		var cam_p := lc + Vector3(sin(ang) * 32.0, 14.5, cos(ang) * 32.0)
+		cam.global_position = cam_p
+		_safe_look(lc + Vector3(0.0, 0.5, 0.0))
+		droplet.global_position = lc + Vector3(cos(_finale_victory_t * 0.6) * 5.0, 0.35 + sin(_finale_victory_t * 2.2) * 0.12, sin(_finale_victory_t * 0.6) * 5.0)
+		droplet.update_visual(dt, Vector3(0.0, 0.0, -10.0), 0.0, true, false, true, lc.y, false)
+
+func jump_to_finale_phase(phase: String) -> void:
+	_start_biome_idx = TerrainCourse.METRO_BIOME_IDX
+	_start_new_run(true)
+	if finale == null or not finale.built:
+		return
+	var target_fd: float = 40.0
+	match phase:
+		"tunnel":
+			target_fd = 60.0
+		"zigzag_ramps":
+			target_fd = 330.0
+		"spiral":
+			target_fd = 615.0
+		"sanctuary":
+			target_fd = CavernFinale.LAKE_ENTRY_FD + 10.0
+	var d_abs: float = finale.start_d + target_fd
+	var fr: Dictionary = finale.sample_track_frame(d_abs)
+	var c: Vector3 = fr["center"]
+	var up: Vector3 = fr["up"]
+	_pos = c + up * 0.9
+	_speed = 32.0
+	_vel = Vector3(0.0, 0.0, -_speed)
+	_spiral_u = 0.0
+	_grounded = true
+	_state = "play"
+	_apply_finale_atmosphere(d_abs)
+	droplet.global_position = _pos
+	if phase == "spiral":
+		var bank: float = float(fr["bank_rad"])
+		_cam_roll = bank * 0.72
+		_cam_pos = _pos + up * 6.5 + Vector3(0.0, 0.0, 15.0)
+		_cam_look = c + up * 1.0 + Vector3(0.0, 0.0, -28.0)
+		cam.global_position = _cam_pos
+		var cam_up := Vector3(-sin(_cam_roll), cos(_cam_roll), 0.0).normalized()
+		cam.look_at(_cam_look, cam_up)
+	elif phase == "sanctuary":
+		_state = "finale_victory"
+		_finale_victory_t = 0.0
+		hud.show_finale_victory(_coins, int(round(d_abs)))
+		_update_finale_victory(0.1)
+	else:
+		_cam_pos = _pos + Vector3(0.0, 9.5, 19.0)
+		_cam_look = c + Vector3(0.0, 0.5, -38.0)
+		cam.global_position = _cam_pos
+		_safe_look(_cam_look)
