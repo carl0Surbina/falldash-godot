@@ -40,21 +40,17 @@ func _build_horizon_landmarks() -> void:
 	glass_mat.metallic = 0.22
 	glass_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 
-	# 1. Shimmering distant turquoise bay on the far horizon (~780m ahead)
+	# 1. Shimmering distant turquoise bay on the far horizon (~780m ahead) with soft feathered alpha edges (ZERO hard cutoff!)
 	var ocean := MeshInstance3D.new()
 	var o_plane := PlaneMesh.new()
-	o_plane.size = Vector2(2200.0, 520.0)
+	o_plane.size = Vector2(3200.0, 620.0)
 	ocean.mesh = o_plane
-	var o_mat := StandardMaterial3D.new()
-	o_mat.albedo_color = Color(0.22, 0.82, 0.96)
-	o_mat.emission_enabled = true
-	o_mat.disable_fog = true
-	o_mat.emission = Color(0.24, 0.76, 0.92)
-	o_mat.emission_energy_multiplier = 0.16
-	o_mat.roughness = 0.10
-	o_mat.metallic = 0.16
+	var o_shader := Shader.new()
+	o_shader.code = "shader_type spatial;\nrender_mode unshaded, fog_disabled, depth_draw_never, cull_disabled;\nvoid fragment() {\n\tfloat edge_z = smoothstep(0.0, 0.30, UV.y) * smoothstep(1.0, 0.68, UV.y);\n\tfloat edge_x = smoothstep(0.0, 0.15, UV.x) * smoothstep(1.0, 0.85, UV.x);\n\tfloat shimmer = 0.92 + 0.08 * sin(UV.x * 48.0 + TIME * 0.9) * cos(UV.y * 22.0 - TIME * 0.7);\n\tvec3 col = mix(vec3(0.46, 0.88, 0.98), vec3(0.22, 0.80, 0.96), smoothstep(0.15, 0.65, UV.y)) * shimmer;\n\tALBEDO = col;\n\tALPHA = edge_z * edge_x * 0.78;\n}\n"
+	var o_mat := ShaderMaterial.new()
+	o_mat.shader = o_shader
 	ocean.material_override = o_mat
-	ocean.position = Vector3(0.0, -96.0, -820.0)
+	ocean.position = Vector3(0.0, -104.0, -830.0)
 	ocean.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_horizon_rig.add_child(ocean)
 

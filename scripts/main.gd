@@ -35,13 +35,15 @@ const BIOME_TRANS_HALF: float = 130.0
 const BIOMES: Array[Dictionary] = [
 	{
 		"name": "AERO MEADOW",
+		"cliff_light": Color(0.76, 0.72, 0.60),
+		"cliff_dark": Color(0.38, 0.40, 0.37),
 		"grass_crest": Color(0.28, 0.52, 0.17),
 		"grass_mid": Color(0.16, 0.42, 0.15),
 		"grass_deep": Color(0.09, 0.29, 0.14),
 		"blade_root": Color(0.24, 0.54, 0.20),
 		"blade_mid": Color(0.36, 0.64, 0.23),
 		"blade_tip": Color(0.42, 0.66, 0.22),
-		"wind_band": Color(0.64, 0.84, 0.44),
+		"wind_band": Color(0.74, 0.92, 0.46),
 		"frozen_rivers": false,
 		"sand_dry": Color(0.76, 0.66, 0.46),
 		"sand_wet": Color(0.56, 0.46, 0.30),
@@ -57,6 +59,8 @@ const BIOMES: Array[Dictionary] = [
 	},
 	{
 		"name": "TROPICAL ATOLL",
+		"cliff_light": Color(0.78, 0.74, 0.62),
+		"cliff_dark": Color(0.36, 0.44, 0.42),
 		"grass_crest": Color(0.32, 0.70, 0.24),
 		"grass_mid": Color(0.12, 0.54, 0.28),
 		"grass_deep": Color(0.05, 0.34, 0.24),
@@ -79,6 +83,8 @@ const BIOMES: Array[Dictionary] = [
 	},
 	{
 		"name": "GOLDEN DESERT",
+		"cliff_light": Color(0.88, 0.56, 0.28),
+		"cliff_dark": Color(0.46, 0.22, 0.16),
 		"is_desert": true,
 		"grass_crest": Color(0.99, 0.78, 0.40),
 		"grass_mid": Color(0.90, 0.56, 0.25),
@@ -102,6 +108,8 @@ const BIOMES: Array[Dictionary] = [
 	},
 	{
 		"name": "CRYSTAL ALPINE",
+		"cliff_light": Color(0.66, 0.78, 0.90),
+		"cliff_dark": Color(0.26, 0.36, 0.52),
 		"grass_crest": Color(0.68, 0.80, 0.91),
 		"grass_mid": Color(0.48, 0.66, 0.83),
 		"grass_deep": Color(0.30, 0.50, 0.72),
@@ -124,6 +132,8 @@ const BIOMES: Array[Dictionary] = [
 	},
 	{
 		"name": "SUNLIT CORAL LAGOON",
+		"cliff_light": Color(0.78, 0.88, 0.84),
+		"cliff_dark": Color(0.28, 0.52, 0.58),
 		"is_coral": true,
 		"grass_crest": Color(0.44, 0.84, 0.86),
 		"grass_mid": Color(0.18, 0.64, 0.76),
@@ -147,6 +157,8 @@ const BIOMES: Array[Dictionary] = [
 	},
 	{
 		"name": "SAKURA SUNSET SPRINGS",
+		"cliff_light": Color(0.70, 0.58, 0.54),
+		"cliff_dark": Color(0.34, 0.26, 0.30),
 		"is_sakura": true,
 		"grass_crest": Color(0.66, 0.74, 0.44),
 		"grass_mid": Color(0.38, 0.56, 0.34),
@@ -170,6 +182,8 @@ const BIOMES: Array[Dictionary] = [
 	},
 	{
 		"name": "AQUA GLASS METROPOLIS",
+		"cliff_light": Color(0.88, 0.96, 1.0),
+		"cliff_dark": Color(0.14, 0.52, 0.76),
 		"is_metro": true,
 		"grass_crest": Color(0.64, 0.90, 0.98),
 		"grass_mid": Color(0.18, 0.66, 0.86),
@@ -316,8 +330,8 @@ func _setup_environment() -> void:
 	env.fog_mode = Environment.FOG_MODE_DEPTH
 	env.fog_light_color = Color(0.58, 0.88, 1.0)
 	env.fog_light_energy = 1.0
-	env.fog_depth_begin = 165.0
-	env.fog_depth_end = 540.0
+	env.fog_depth_begin = 185.0
+	env.fog_depth_end = 560.0
 	env.fog_sky_affect = 0.0
 
 	# Lightweight player-following biome ambiance emitters (CPUParticles3D for 60 FPS mobile!)

@@ -31,8 +31,10 @@ uniform float metro_b : hint_range(0.0, 1.0) = 0.0;
 uniform float coral_a : hint_range(0.0, 1.0) = 0.0;
 uniform float coral_b : hint_range(0.0, 1.0) = 0.0;
 
-uniform vec3 cliff_light : source_color = vec3(0.62, 0.55, 0.46);
-uniform vec3 cliff_dark : source_color = vec3(0.34, 0.29, 0.23);
+uniform vec3 cliff_light : source_color = vec3(0.76, 0.72, 0.60);
+uniform vec3 cliff_dark : source_color = vec3(0.38, 0.40, 0.37);
+uniform vec3 next_cliff_light : source_color = vec3(0.76, 0.72, 0.60);
+uniform vec3 next_cliff_dark : source_color = vec3(0.38, 0.40, 0.37);
 
 varying vec3 world_pos;
 varying vec3 world_norm;
@@ -53,14 +55,19 @@ float vnoise(vec2 p) {
 	           mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y);
 }
 
-// WIDE, LOW-FREQUENCY silky rolling wind-wave band (EXACT SAME math as grass_blade.gdshader!)
+// v0.13.0: Sweeping Final Fantasy / Sonic Frontiers rolling wind-light currents (EXACT SAME math as grass_blade.gdshader!)
 float wind_band_wave(vec2 xz, float t) {
-	float diag = xz.x * 0.022 + xz.y * 0.032 - t * 1.15;
-	float warp = sin(xz.x * 0.011 - xz.y * 0.015 + t * 0.32) * 1.35;
-	float w = sin(diag + warp) * 0.5 + 0.5;
-	// v0.10.1: thinner, crisp breeze ripple (was a wide bright blotch: smoothstep(0.36, 0.94))
-	float crest = smoothstep(0.80, 0.99, w);
-	return crest * crest * (3.0 - 2.0 * crest);
+	float warp1 = sin(xz.x * 0.0085 - xz.y * 0.011 + t * 0.28) * 2.1;
+	float diag1 = xz.x * 0.016 + xz.y * 0.024 - t * 1.05 + warp1;
+	float w1 = sin(diag1) * 0.5 + 0.5;
+	float band1 = smoothstep(0.46, 0.94, w1);
+
+	float diag2 = xz.x * 0.026 - xz.y * 0.018 - t * 1.45 + cos(xz.y * 0.014) * 1.2;
+	float w2 = sin(diag2) * 0.5 + 0.5;
+	float band2 = smoothstep(0.58, 0.96, w2);
+
+	float combined = clamp(band1 * 0.78 + band2 * 0.34, 0.0, 1.0);
+	return combined * combined * (3.0 - 2.0 * combined);
 }
 
 // EXACT SAME meadow ground color function used by grass_blade.gdshader for invisible BotW roots!
@@ -85,7 +92,9 @@ vec3 compute_meadow_color(vec3 wpos, vec3 wnorm, float bt) {
 	col = mix(col, vec3(0.70, 0.84, 0.22), yellow_patch * 0.50);
 
 	float wband = wind_band_wave(wpos.xz, TIME);
-	col = mix(col, c_wind, wband * 0.34);
+	// Cool emerald shadow trough between wind crests -> warm sunlit golden-lime wind waves!
+	col *= mix(0.90, 1.06, wband);
+	col = mix(col, c_wind, wband * 0.52);
 	return col;
 }
 
@@ -251,6 +260,44 @@ void compute_journey_sand(vec3 wpos, vec3 wnorm, vec3 view_world, float cam_dist
 	out_emission = vec3(1.0, 0.95, 0.74) * sparkle * 1.95;
 }
 
+// v0.13.0: Stylized BotW / Sonic Frontiers / Final Fantasy highland cliff faces (organic rock blocks + subtle irregular strata + overhanging turf lip!)
+vec3 apply_terraced_cliff(vec3 base_col, vec3 wpos, vec3 wnorm, vec3 c_light, vec3 c_dark, float slope_rock, inout vec3 io_nrm, inout float io_nrm_depth) {
+	vec3 wn = normalize(wnorm);
+	vec2 side_uv = (abs(wn.x) > abs(wn.z)) ? vec2(wpos.z, wpos.y) : vec2(wpos.x, wpos.y);
+	vec3 r_tex = texture(rock_albedo, side_uv * 0.075).rgb;
+	vec3 r_nrm = texture(rock_normal, side_uv * 0.075).rgb;
+	float r_lum = clamp(dot(r_tex, vec3(0.333)) * 1.25, 0.0, 1.0);
+
+	// Organic blocky cliff facets + irregular non-repeating geological strata (ZERO zebra stripes!)
+	float n_macro = vnoise(side_uv * 0.065);
+	float n_block = vnoise(vec2(side_uv.x * 0.14 + n_macro * 1.4, side_uv.y * 0.06));
+	float n_strata = vnoise(vec2(side_uv.x * 0.025, wpos.y * 0.19 + n_macro * 2.4));
+	float n_fine = vnoise(side_uv * 0.34);
+	// Quantized painterly stone planes (BotW/Sonic Frontiers chiseled cliff look)
+	float rock_tone = clamp(n_strata * 0.42 + n_block * 0.34 + r_lum * 0.16 + n_fine * 0.08, 0.0, 1.0);
+	float chiseled = mix(rock_tone, floor(rock_tone * 4.0 + 0.5) / 4.0, 0.32);
+
+	// Directional sunlit face lift vs cool shaded cliff crevices
+	float sun_face = clamp(dot(wn, normalize(vec3(-0.42, 0.68, 0.58))) * 0.5 + 0.5, 0.0, 1.0);
+	vec3 rock_col = mix(c_dark, c_light, clamp(chiseled * 0.66 + sun_face * 0.38, 0.0, 1.0));
+	// Crisp subtle sunlit rock ledge catchlight on protruding strata shelves
+	float ledge_hl = smoothstep(0.66, 0.88, n_strata) * smoothstep(0.45, 0.82, sun_face);
+	rock_col += c_light * ledge_hl * 0.15;
+
+	// Organic overhanging grass/turf lip right along the top shoulder of every terraced cliff!
+	float lip_noise = (vnoise(wpos.xz * 0.22) - 0.5) * 0.14 + (n_block - 0.5) * 0.06;
+	float turf_lip = smoothstep(0.63, 0.76, wn.y + lip_noise);
+	float cliff_mask = clamp(slope_rock * (1.0 - turf_lip), 0.0, 1.0);
+
+	// Rich darkened overhang shadow band right underneath the lush overhanging grass lip
+	float overhang_ao = smoothstep(0.46, 0.65, wn.y) * (1.0 - turf_lip);
+	rock_col *= (1.0 - overhang_ao * 0.26);
+
+	io_nrm = mix(io_nrm, r_nrm, cliff_mask);
+	io_nrm_depth = mix(io_nrm_depth, 0.58, cliff_mask);
+	return mix(base_col, rock_col, cliff_mask);
+}
+
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	world_norm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
@@ -270,14 +317,23 @@ void fragment() {
 	float final_spec = 0.16;
 	vec3 final_em = vec3(0.0);
 
+	vec3 c_cliff_l = mix(cliff_light, next_cliff_light, bt);
+	vec3 c_cliff_d = mix(cliff_dark, next_cliff_dark, bt);
+	float slope_rock = 1.0 - smoothstep(0.52, 0.76, world_norm.y);
+
 	if (desert_f > 0.99) {
-		// Pure fast-path Journey Golden Desert (zero wasted grass/rock/shell ALU!)
+		// Fast-path Journey Golden Desert + layered sandstone canyon cliffs on steep flanks!
 		vec3 to_cam = CAMERA_POSITION_WORLD - world_pos;
 		float cam_dist = length(to_cam);
 		vec3 view_world = to_cam / max(cam_dist, 0.001);
 		compute_journey_sand(world_pos, world_norm, view_world, cam_dist, col, final_em);
 		final_rough = 0.52;
 		final_spec = 0.54;
+		if (slope_rock > 0.01) {
+			col = apply_terraced_cliff(col, world_pos, world_norm, c_cliff_l, c_cliff_d, slope_rock, final_nrm, final_nrm_depth);
+			final_em *= (1.0 - slope_rock);
+			final_rough = mix(final_rough, 0.84, slope_rock);
+		}
 	} else {
 		vec3 c_dsand = mix(dry_sand, next_dry_sand, bt);
 		vec3 c_wsand = mix(wet_sand, next_wet_sand, bt);
@@ -304,18 +360,11 @@ void fragment() {
 			col = mix(col, sand_col, clamp(sand_zone, 0.0, 1.0));
 		}
 
-		// Steep cliff rock blend (only sample rock textures on steep slopes!)
-		float slope_rock = 1.0 - smoothstep(0.56, 0.74, world_norm.y);
+		// Terraced highland cliff rock strata + overhanging turf lip (triplanar side projection!)
 		final_nrm = texture(grass_normal, world_pos.xz * 0.085).rgb;
 		final_nrm_depth = 0.16;
 		if (slope_rock > 0.01) {
-			vec2 uv_r = world_pos.xz * 0.11;
-			vec3 r_tex = texture(rock_albedo, uv_r).rgb;
-			vec3 r_nrm = texture(rock_normal, uv_r).rgb;
-			vec3 rock_col = mix(cliff_dark, cliff_light, clamp(dot(r_tex, vec3(0.333)) * 1.25, 0.0, 1.0));
-			col = mix(col, rock_col, clamp(slope_rock * 0.85, 0.0, 1.0));
-			final_nrm = mix(final_nrm, r_nrm, clamp(slope_rock, 0.0, 1.0));
-			final_nrm_depth = mix(0.16, 0.58, clamp(slope_rock, 0.0, 1.0));
+			col = apply_terraced_cliff(col, world_pos, world_norm, c_cliff_l, c_cliff_d, slope_rock, final_nrm, final_nrm_depth);
 		}
 
 		final_rough = mix(0.82, 0.36, clamp(wet_f * sand_zone, 0.0, 1.0));

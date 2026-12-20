@@ -7,16 +7,16 @@ const COURSE_HALF_WIDTH: float = 36.0
 const CHUNK_LEN: float = 48.0
 const STEP_X: float = 4.5
 const STEP_Z: float = 3.0
-const CELLS_X: int = 76
+const CELLS_X: int = 80
 const CELLS_Z: int = 16
 const POOL_CHUNKS: int = 12
 const GRASS_TUFTS_PER_CHUNK: int = 2700
 const GRASS_HEIGHT_MULT: float = 1.5
 
 const FAR_CHUNK_LEN: float = 80.0
-const FAR_STEP_X: float = 12.0
+const FAR_STEP_X: float = 14.0
 const FAR_STEP_Z: float = 10.0
-const FAR_CELLS_X: int = 40
+const FAR_CELLS_X: int = 48
 const FAR_CELLS_Z: int = 8
 const FAR_POOL_CHUNKS: int = 14
 
@@ -882,6 +882,10 @@ func apply_biome_blend(b_a: Dictionary, b_b: Dictionary, trans_d_start: float, t
 		_grass_mat.set_shader_parameter("next_wind_band_color", b_b.get("wind_band", Color(0.76, 0.93, 0.58)))
 		_grass_mat.set_shader_parameter("next_dry_sand", b_b["sand_dry"])
 		_grass_mat.set_shader_parameter("next_wet_sand", b_b["sand_wet"])
+		_grass_mat.set_shader_parameter("cliff_light", b_a.get("cliff_light", Color(0.76, 0.72, 0.60)))
+		_grass_mat.set_shader_parameter("cliff_dark", b_a.get("cliff_dark", Color(0.38, 0.40, 0.37)))
+		_grass_mat.set_shader_parameter("next_cliff_light", b_b.get("cliff_light", Color(0.76, 0.72, 0.60)))
+		_grass_mat.set_shader_parameter("next_cliff_dark", b_b.get("cliff_dark", Color(0.38, 0.40, 0.37)))
 		_grass_mat.set_shader_parameter("trans_d_start", trans_d_start)
 		_grass_mat.set_shader_parameter("trans_d_end", trans_d_end)
 		var da: float = 1.0 if bool(b_a.get("is_desert", false)) else 0.0
@@ -1015,27 +1019,54 @@ func _ramp_boost_at(x: float, d: float) -> float:
 	return (dip + kicker) * lat_w
 
 func _base_height_at(x: float, z: float) -> float:
-	# v0.11.0: Big, smooth, deep Haste-style rolling waves & sweeping Journey dunes (zero choppy micro-bumps!)
+	# v0.13.0: Monumental Haste / Sonic Frontiers (Kronos Island) / Final Fantasy (Calm Lands) terrain!
+	# Broad sweeping windy meadow plains & grassy highland plateaus -> grand Haste downslope plunges ->
+	# dramatic asymmetric terraced cliff walls & highland mesas flanking both sides (ZERO narrow floating ribbon!).
 	var d: float = -z
-	# v0.12.0: Dramatic Haste-style rollercoaster elevation swings (~38-55m vertical drops into steep sweeping valleys!)
-	var base_drop: float = -d * 0.215
-	var wave1: float = sin(d * 0.024 + 0.55) * 19.5 + sin(d * 0.0125 - 0.45) * 13.5
-	var wave2: float = cos(d * 0.0085 + 0.9) * 7.2 + sin(d * 0.040 + 0.25) * 2.8
+	var base_drop: float = -d * 0.195
+
+	# Macro plateau-topped wave (~420m cycle): broad flat-ish sweeping highland plains & wide sunlit valleys
+	# connected by long, steep, super-readable Haste downhill plunges!
+	var p1: float = sin(d * 0.015 + 0.40)
+	var plateau_macro: float = (p1 / sqrt(0.28 + p1 * p1)) * 21.5
+	var grand_swell: float = sin(d * 0.0072 - 0.65) * 14.5
+	var plain_breath: float = cos(d * 0.023 + 0.85) * 2.6
+	var long_h: float = base_drop + plateau_macro + grand_swell + plain_breath
+
 	var lateral_dx: float = x - center_x(d)
 	var abs_lat: float = absf(lateral_dx)
-	# Wide playable valley (+/-36m) -> gentle scenic flanking hills -> smoothly descending outer terrain wings!
-	var bowl: float = minf(16.0, (lateral_dx * lateral_dx) * 0.0014)
-	var outer_t: float = _quintic(clampf((abs_lat - 54.0) / 112.0, 0.0, 1.0))
-	var outer_drop: float = -outer_t * 74.0
-	var cross_roll: float = sin(x * 0.022 + d * 0.011) * 2.6 + cos(x * 0.015 - d * 0.014) * 1.8
-	var gentle_swell: float = sin(x * 0.015 + d * 0.020 + 1.4) * 1.7
+	var side: float = 1.0 if lateral_dx >= 0.0 else -1.0
 
-	var h: float = base_drop + wave1 + wave2 + bowl + outer_drop + cross_roll + gentle_swell + _ramp_boost_at(x, d)
+	# Extra-wide, silky-smooth playable meadow floor (zero jarring micro-bumps!)
+	var valley_dish: float = minf(3.2, (lateral_dx * lateral_dx) * 0.00055)
+	var cross_tilt: float = sin(d * 0.0085 + 0.6) * clampf(lateral_dx * 0.040, -2.2, 2.2)
+	var plain_undul: float = sin(x * 0.015 + d * 0.0085) * 1.15 + cos(x * 0.011 - d * 0.0095) * 0.85
+
+	# Asymmetric organic highland cliff setback (ranges ~38m..70m per side so plains breathe wide & open!)
+	var setback: float = 54.0 + sin(d * 0.0105 + side * 2.1 + 0.3) * 10.0 + cos(d * 0.0048 - side * 1.3) * 6.0
+	var ed1: float = abs_lat - setback
+	var cliff_h: float = 0.0
+	if ed1 > 0.0:
+		# Terrace 1: crisp sunlit cliff face (~15.5-20m rise over 12.5m) topped by a lush grassy plateau shelf
+		var t1: float = _quintic(clampf(ed1 / 12.5, 0.0, 1.0))
+		var h1: float = 15.5 + 4.5 * sin(d * 0.0095 + side * 2.4)
+		cliff_h += t1 * h1
+		# Terrace 2: upper highland mesa rising beyond a ~22m wide grassy shelf
+		var ed2: float = ed1 - 34.0
+		if ed2 > 0.0:
+			var t2: float = _quintic(clampf(ed2 / 15.0, 0.0, 1.0))
+			var h2: float = 21.0 + 7.5 * cos(d * 0.0072 - side * 1.5)
+			cliff_h += t2 * h2
+		# Endless rolling outer highland hills extending smoothly to the horizon (no cutoff walls!)
+		if ed1 > 54.0:
+			var outer_blend: float = _quintic(clampf((ed1 - 54.0) / 42.0, 0.0, 1.0))
+			cliff_h += (sin(x * 0.013 + d * 0.0075) * 6.5 + cos(x * 0.009 - d * 0.006) * 4.5) * outer_blend
 
 	if d < 28.0:
-		var smooth_b: float = _quintic(d / 28.0)
-		h = lerpf(-d * 0.12, h, smooth_b)
-	return h
+		var smooth_b: float = _quintic(maxf(0.0, d) / 28.0)
+		long_h = lerpf(-d * 0.12, long_h, smooth_b)
+
+	return long_h + valley_dish + cross_tilt + plain_undul + cliff_h + _ramp_boost_at(x, d)
 
 func _river_for_slot(slot_idx: int) -> Dictionary:
 	# 100% pure deterministic meandering sideways river (thread-safe, infinite!)
@@ -1418,7 +1449,7 @@ func _compute_near_chunk_data(chunk_idx: int, gen: int) -> Dictionary:
 	# v0.10.1: grass now spans the FULL near-terrain width (72 cells x 3 m = 216 m) so drifting far
 	# sideways never reveals bare flat grass. Same ~1.36 m jittered grid spacing as before.
 	# Lean 60 FPS grass grid spanning +/-68m across playable valley & flanking hills (2700 tufts/chunk even coverage!)
-	var span_x: float = 136.0
+	var span_x: float = 156.0
 	var gx_n: int = 90
 	var gz_n: int = 30
 	var dx_cell: float = span_x / float(gx_n)

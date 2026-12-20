@@ -31,14 +31,19 @@ varying vec3 v_world_pos;
 varying vec3 v_surf_norm;
 varying vec3 v_view_norm;
 
-// EXACT SAME wide silky rolling wind wave as frutiger_grass.gdshader!
+// v0.13.0: Sweeping Final Fantasy / Sonic Frontiers rolling wind-light currents (EXACT SAME math as grass_blade.gdshader!)
 float wind_band_wave(vec2 xz, float t) {
-	float diag = xz.x * 0.022 + xz.y * 0.032 - t * 1.15;
-	float warp = sin(xz.x * 0.011 - xz.y * 0.015 + t * 0.32) * 1.35;
-	float w = sin(diag + warp) * 0.5 + 0.5;
-	// v0.10.1: thinner, crisp breeze ripple (was a wide bright blotch: smoothstep(0.36, 0.94))
-	float crest = smoothstep(0.80, 0.99, w);
-	return crest * crest * (3.0 - 2.0 * crest);
+	float warp1 = sin(xz.x * 0.0085 - xz.y * 0.011 + t * 0.28) * 2.1;
+	float diag1 = xz.x * 0.016 + xz.y * 0.024 - t * 1.05 + warp1;
+	float w1 = sin(diag1) * 0.5 + 0.5;
+	float band1 = smoothstep(0.46, 0.94, w1);
+
+	float diag2 = xz.x * 0.026 - xz.y * 0.018 - t * 1.45 + cos(xz.y * 0.014) * 1.2;
+	float w2 = sin(diag2) * 0.5 + 0.5;
+	float band2 = smoothstep(0.58, 0.96, w2);
+
+	float combined = clamp(band1 * 0.78 + band2 * 0.34, 0.0, 1.0);
+	return combined * combined * (3.0 - 2.0 * combined);
 }
 
 vec3 compute_meadow_color(vec3 wpos, vec3 wnorm, float bt) {
@@ -62,7 +67,9 @@ vec3 compute_meadow_color(vec3 wpos, vec3 wnorm, float bt) {
 	col = mix(col, vec3(0.70, 0.84, 0.22), yellow_patch * 0.50);
 
 	float wband = wind_band_wave(wpos.xz, TIME);
-	col = mix(col, c_wind, wband * 0.34);
+	// Cool emerald shadow trough between wind crests -> warm sunlit golden-lime wind waves!
+	col *= mix(0.90, 1.06, wband);
+	col = mix(col, c_wind, wband * 0.52);
 	return col;
 }
 
@@ -93,9 +100,9 @@ void vertex() {
 
 	// Wide silky rolling wind wave leaning blades smoothly in unison!
 	v_wind_band = wind_band_wave(wpos.xz, TIME);
-	float gust = 0.14 + v_wind_band * 0.38;
-	float micro = sin(TIME * 2.8 + wpos.x * 0.45 + wpos.z * 0.35) * 0.07;
-	vec3 push_world = vec3(gust + micro, -v_wind_band * 0.09, gust * 0.52 - micro * 0.3);
+	float gust = 0.16 + v_wind_band * 0.62;
+	float micro = sin(TIME * 2.8 + wpos.x * 0.45 + wpos.z * 0.35) * 0.08;
+	vec3 push_world = vec3(gust + micro, -v_wind_band * 0.18, gust * 0.56 - micro * 0.3);
 
 	// Wide, strong interactive push/parting & landing flatten around Gary!
 	vec2 gd = wpos.xz - gary_pos.xz;
@@ -158,7 +165,7 @@ void fragment() {
 	vec3 col = mix(ground_col, tip_c, tip_grad * 0.56);
 
 	// 3. Broad, silky rolling wind-wave highlight sweeping across the tips (whiteish-lime in Aero Meadow!)
-	float band_mix = v_wind_band * smoothstep(0.30, 0.96, v_height) * 0.55;
+	float band_mix = v_wind_band * smoothstep(0.24, 0.95, v_height) * 0.68;
 	col = mix(col, wind_c, band_mix);
 
 	// 4. Smoothly fade tip contrast out with distance so far blades vanish invisibly into the hillside!
