@@ -22,6 +22,11 @@ signal bubble_pop_sfx
 signal control_settings_changed
 signal tutorial_dismissed
 signal level_selected(biome_idx: int)
+signal sanctuary_pressed
+signal sanctuary_menu_pressed
+signal sanctuary_mood_pressed
+signal sanctuary_fish_switch(fish_id: String)
+signal sanctuary_fish_dismiss(fish_id: String)
 
 var steer_value: float = 0.0
 var drop_held: bool = false
@@ -135,6 +140,18 @@ var _loading_bar: ProgressBar
 var _loading_anim: TutorialPanel.SlopeDropAnim
 var _victory_overlay: Control
 var _victory_sub_lbl: Label
+var _sanctuary_mode: bool = false
+var _photo_mode: bool = false
+var _sanctuary_overlay: Control
+var _sanctuary_mood_btn: Button
+var _sanctuary_school_lbl: Label
+var _photo_exit_btn: Button
+var _fish_discover_overlay: Control
+var _discover_title_lbl: Label
+var _discover_name_lbl: Label
+var _discover_sub_lbl: Label
+var _discover_badge: ColorRect
+var _discover_fish_id: String = "gary"
 
 var _tutorial_panel: TutorialPanel
 var _joystick: BubbleFishJoystick
@@ -717,6 +734,8 @@ func _build_ui() -> void:
 	add_child(_tutorial_panel)
 	_build_loading_overlay()
 	_build_victory_overlay()
+	_build_sanctuary_overlay()
+	_build_fish_discover_overlay()
 
 	_fx_layer = Control.new()
 	_fx_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -812,6 +831,11 @@ func _build_title_overlay() -> void:
 	var fish_btn := _make_gloss_button("FISH", false, 82.0, 28, _tex_fish)
 	fish_btn.pressed.connect(func() -> void: show_fish_modal())
 	btn_row.add_child(fish_btn)
+
+	# Direct SANCTUARY LAKE hub button right on Main Menu!
+	var sanc_btn := _make_gloss_button("SANCTUARY LAKE", false, 68.0, 22, _tex_fish)
+	sanc_btn.pressed.connect(func() -> void: sanctuary_pressed.emit())
+	vb.add_child(sanc_btn)
 
 	# Crisp Frutiger Aero SETTINGS + HOW TO PLAY row directly on Main Menu!
 	var sub_row := HBoxContainer.new()
@@ -1207,18 +1231,23 @@ func set_control_settings(mode: String, inv: bool) -> void:
 
 
 func _update_joystick_visibility() -> void:
-	var hud_on: bool = _is_playing and _hud_root != null and _hud_root.visible
+	var sanc_controls: bool = _sanctuary_mode and (not _photo_mode) and (_fish_discover_overlay == null or not _fish_discover_overlay.visible)
+	var hud_on: bool = (_is_playing and _hud_root != null and _hud_root.visible) or sanc_controls
 	if _joystick:
-		var show: bool = (not tilt_enabled) and hud_on
+		var show: bool = ((not tilt_enabled) and _is_playing and _hud_root != null and _hud_root.visible) or sanc_controls
 		_joystick.visible = show
 		if not show:
 			_joystick.reset_stick()
 	if _drop_btn:
+		_drop_btn.sanctuary_mode = _sanctuary_mode
 		_drop_btn.visible = hud_on
 		if not hud_on:
 			_drop_btn.reset_hold()
+		_drop_btn.queue_redraw()
 	if _dash_item_btn:
+		_dash_item_btn.sanctuary_mode = _sanctuary_mode
 		_dash_item_btn.visible = hud_on
+		_dash_item_btn.queue_redraw()
 
 func set_dash_item_count(cnt: int) -> void:
 	if _dash_item_btn:
@@ -1342,6 +1371,11 @@ func show_title() -> void:
 	_gameover_overlay.visible = false
 	if _loading_overlay: _loading_overlay.visible = false
 	if _victory_overlay: _victory_overlay.visible = false
+	_sanctuary_mode = false
+	_photo_mode = false
+	if _sanctuary_overlay: _sanctuary_overlay.visible = false
+	if _photo_exit_btn: _photo_exit_btn.visible = false
+	if _fish_discover_overlay: _fish_discover_overlay.visible = false
 
 
 func show_gameplay() -> void:
@@ -1354,6 +1388,11 @@ func show_gameplay() -> void:
 	_gameover_overlay.visible = false
 	if _loading_overlay: _loading_overlay.visible = false
 	if _victory_overlay: _victory_overlay.visible = false
+	_sanctuary_mode = false
+	_photo_mode = false
+	if _sanctuary_overlay: _sanctuary_overlay.visible = false
+	if _photo_exit_btn: _photo_exit_btn.visible = false
+	if _fish_discover_overlay: _fish_discover_overlay.visible = false
 	_apply_safe_area()
 	_update_joystick_visibility()
 
@@ -1514,6 +1553,202 @@ func set_loading_progress(pct01: float) -> void:
 func hide_loading_screen() -> void:
 	if _loading_overlay:
 		_loading_overlay.visible = false
+
+
+func show_sanctuary(mood_i: int = 0) -> void:
+	_is_playing = false
+	_sanctuary_mode = true
+	_photo_mode = false
+	if _speed_lines_overlay:
+		_speed_lines_overlay.visible = false
+	_hud_root.visible = false
+	_title_overlay.visible = false
+	_fish_modal.visible = false
+	_perk_overlay.visible = false
+	_pause_overlay.visible = false
+	_gameover_overlay.visible = false
+	if _loading_overlay: _loading_overlay.visible = false
+	if _victory_overlay: _victory_overlay.visible = false
+	if _fish_discover_overlay: _fish_discover_overlay.visible = false
+	if _sanctuary_overlay: _sanctuary_overlay.visible = true
+	if _photo_exit_btn: _photo_exit_btn.visible = false
+	set_sanctuary_mood(mood_i)
+	if _dash_item_btn:
+		_dash_item_btn.set_count(1)
+	_reset_touches()
+	_update_joystick_visibility()
+
+func set_sanctuary_mood(mood_i: int) -> void:
+	if _sanctuary_mood_btn == null:
+		return
+	var labels := ["NOON", "SUNSET", "STARLIGHT"]
+	_sanctuary_mood_btn.text = labels[posmod(mood_i, 3)]
+
+func update_sanctuary_school(following_cnt: int) -> void:
+	if _sanctuary_school_lbl != null:
+		_sanctuary_school_lbl.text = "SCHOOL: %d/9" % following_cnt
+
+func set_photo_mode(active: bool) -> void:
+	_photo_mode = active
+	if _sanctuary_overlay:
+		_sanctuary_overlay.visible = _sanctuary_mode and (not active)
+	if _photo_exit_btn:
+		_photo_exit_btn.visible = _sanctuary_mode and active
+	_update_joystick_visibility()
+
+func is_fish_discover_open() -> bool:
+	return _fish_discover_overlay != null and _fish_discover_overlay.visible
+
+func show_fish_discover_popup(entry: Dictionary) -> void:
+	if _fish_discover_overlay == null:
+		return
+	_discover_fish_id = str(entry.get("id", "gary"))
+	_discover_title_lbl.text = "NEW FISH FRIEND!"
+	_discover_name_lbl.text = str(entry.get("name", "Fish")).to_upper()
+	_discover_sub_lbl.text = str(entry.get("sub", "Sanctuary Swimmer"))
+	var col: Color = entry.get("col", Color(0.2, 0.8, 1.0)) as Color
+	_discover_badge.color = col
+	_fish_discover_overlay.visible = true
+	_reset_touches()
+	_update_joystick_visibility()
+
+func hide_fish_discover_popup() -> void:
+	if _fish_discover_overlay != null:
+		_fish_discover_overlay.visible = false
+	_update_joystick_visibility()
+
+func _build_sanctuary_overlay() -> void:
+	_sanctuary_overlay = Control.new()
+	_sanctuary_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_sanctuary_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sanctuary_overlay.visible = false
+	add_child(_sanctuary_overlay)
+
+	var top_bar := HBoxContainer.new()
+	top_bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	top_bar.offset_left = 16.0
+	top_bar.offset_right = -16.0
+	top_bar.offset_top = 42.0
+	top_bar.offset_bottom = 96.0
+	top_bar.add_theme_constant_override("separation", 10)
+	_sanctuary_overlay.add_child(top_bar)
+
+	var menu_btn := _make_gloss_button("MENU", false, 52.0, 17)
+	menu_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	menu_btn.custom_minimum_size = Vector2(104.0, 52.0)
+	menu_btn.pressed.connect(func() -> void: sanctuary_menu_pressed.emit())
+	top_bar.add_child(menu_btn)
+
+	_sanctuary_mood_btn = _make_gloss_button("NOON", false, 52.0, 17)
+	_sanctuary_mood_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_sanctuary_mood_btn.pressed.connect(func() -> void: sanctuary_mood_pressed.emit())
+	top_bar.add_child(_sanctuary_mood_btn)
+
+	var photo_btn := _make_gloss_button("PHOTO", false, 52.0, 17)
+	photo_btn.size_flags_horizontal = Control.SIZE_SHRINK_END
+	photo_btn.custom_minimum_size = Vector2(114.0, 52.0)
+	photo_btn.pressed.connect(func() -> void: set_photo_mode(true))
+	top_bar.add_child(photo_btn)
+
+	# Subtle Sanctuary Lake header pill showing Fish School count
+	var sub_pill := PanelContainer.new()
+	sub_pill.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	sub_pill.offset_left = 110.0
+	sub_pill.offset_right = -110.0
+	sub_pill.offset_top = 104.0
+	sub_pill.offset_bottom = 152.0
+	sub_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sub_pill.add_theme_stylebox_override("panel", _make_9p(_tex_pill_toast, 48.0, 12.0, 20.0, 6.0))
+	_sanctuary_overlay.add_child(sub_pill)
+
+	_sanctuary_school_lbl = Label.new()
+	_sanctuary_school_lbl.text = "SCHOOL: 0/9"
+	_sanctuary_school_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_style_label(_sanctuary_school_lbl, 16, Color(1.0, 1.0, 1.0), Color(0.02, 0.24, 0.44, 0.90), 3)
+	sub_pill.add_child(_sanctuary_school_lbl)
+
+	# Clean minimal Photo Mode exit button (only visible while in Photo Mode)
+	_photo_exit_btn = _make_gloss_button("EXIT PHOTO", false, 44.0, 15)
+	_photo_exit_btn.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_photo_exit_btn.offset_left = -148.0
+	_photo_exit_btn.offset_right = -16.0
+	_photo_exit_btn.offset_top = 42.0
+	_photo_exit_btn.offset_bottom = 86.0
+	_photo_exit_btn.modulate = Color(1.0, 1.0, 1.0, 0.65)
+	_photo_exit_btn.visible = false
+	_photo_exit_btn.pressed.connect(func() -> void: set_photo_mode(false))
+	add_child(_photo_exit_btn)
+
+func _build_fish_discover_overlay() -> void:
+	_fish_discover_overlay = Control.new()
+	_fish_discover_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_fish_discover_overlay.visible = false
+	add_child(_fish_discover_overlay)
+
+	var dim := ColorRect.new()
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.02, 0.16, 0.34, 0.50)
+	_fish_discover_overlay.add_child(dim)
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_fish_discover_overlay.add_child(center)
+
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(448.0, 0.0)
+	card.add_theme_stylebox_override("panel", _make_9p(_tex_panel_glass, 44.0, 44.0, 26.0, 26.0))
+	center.add_child(card)
+
+	var vb := VBoxContainer.new()
+	vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	vb.add_theme_constant_override("separation", 16)
+	card.add_child(vb)
+
+	_discover_title_lbl = Label.new()
+	_discover_title_lbl.text = "NEW FISH FRIEND!"
+	_discover_title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_style_label(_discover_title_lbl, 22, Color(0.04, 0.38, 0.58), Color(1.0, 1.0, 1.0, 0.85), 2)
+	vb.add_child(_discover_title_lbl)
+
+	var badge_row := HBoxContainer.new()
+	badge_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	badge_row.add_theme_constant_override("separation", 14)
+	vb.add_child(badge_row)
+
+	_discover_badge = ColorRect.new()
+	_discover_badge.custom_minimum_size = Vector2(36.0, 36.0)
+	_discover_badge.color = Color(1.0, 0.48, 0.10)
+	_discover_badge.visible = false
+	badge_row.add_child(_discover_badge)
+
+	_discover_name_lbl = Label.new()
+	_discover_name_lbl.text = "CLOWNFISH"
+	_discover_name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_style_label(_discover_name_lbl, 32, Color(0.02, 0.20, 0.42), Color(1.0, 1.0, 1.0, 0.90), 3)
+	badge_row.add_child(_discover_name_lbl)
+
+	_discover_sub_lbl = Label.new()
+	_discover_sub_lbl.text = "Reef Striper · Joins your Follow-Me school!"
+	_discover_sub_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_discover_sub_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_style_label(_discover_sub_lbl, 19, Color(0.06, 0.28, 0.48), Color(1.0, 1.0, 1.0, 0.80), 2)
+	vb.add_child(_discover_sub_lbl)
+
+	var switch_btn := _make_gloss_button("UNLOCK & SWITCH", true, 70.0, 22, _tex_fish)
+	switch_btn.pressed.connect(func() -> void:
+		var fid: String = _discover_fish_id
+		hide_fish_discover_popup()
+		sanctuary_fish_switch.emit(fid)
+	)
+	vb.add_child(switch_btn)
+
+	var keep_btn := _make_gloss_button("KEEP SWIMMING", false, 58.0, 20)
+	keep_btn.pressed.connect(func() -> void:
+		var fid: String = _discover_fish_id
+		hide_fish_discover_popup()
+		sanctuary_fish_dismiss.emit(fid)
+	)
+	vb.add_child(keep_btn)
 
 
 func _build_victory_overlay() -> void:
@@ -1837,6 +2072,20 @@ func _process(delta: float) -> void:
 		_tilt_bar.steer_01 = _live_sensor_x
 		_tilt_bar.queue_redraw()
 
+	if _sanctuary_mode:
+		var skb: float = 0.0
+		if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+			skb -= 1.0
+		if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+			skb += 1.0
+		if absf(skb) > 0.01:
+			steer_value = skb
+		elif _joystick != null:
+			steer_value = lerpf(steer_value, _joystick.steer, minf(1.0, delta * 16.0))
+		var skb_swim: bool = Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP) or Input.is_key_pressed(KEY_SPACE)
+		drop_held = (_drop_btn != null and _drop_btn.is_held) or skb_swim
+		return
+
 	if not _is_playing:
 		return
 
@@ -1873,6 +2122,12 @@ func _process(delta: float) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if _sanctuary_mode:
+		if event is InputEventKey and event.pressed and not event.echo:
+			var skc: int = (event as InputEventKey).keycode
+			if skc == KEY_SHIFT or skc == KEY_E:
+				dash_pressed = true
+		return
 	if not _is_playing:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
@@ -2094,6 +2349,7 @@ class BubbleFishJoystick extends Control:
 ## Bespoke 2000s Nintendo Wii / Frutiger Aero Aqua-Glass DROP Orb Button (Bottom-Left)
 class DropOrbButton extends Control:
 	var is_held: bool = false
+	var sanctuary_mode: bool = false
 	var _active_idx: int = -1
 	var _mouse_down: bool = false
 	var _ripple_t: float = 1.0
@@ -2175,6 +2431,37 @@ class DropOrbButton extends Control:
 		draw_arc(c, rr, 0.0, TAU, 44, Color(0.94, 1.0, 1.0, 0.94), 3.0, true)
 		draw_arc(c, rr - 3.2, 0.0, TAU, 40, Color(0.42, 0.94, 1.0, 0.48), 1.6, true)
 
+		# 4. Bespoke crisp vector icon: SWIM fish/wave in Sanctuary, or downward droplet in gameplay!
+		if sanctuary_mode:
+			var sw_ic: Color = Color(1.0, 1.0, 1.0, 0.98)
+			var sw_gl: Color = Color(0.32, 0.98, 0.90, 0.50)
+			# Sleek swimming fish silhouette + wave arc + SWIM label
+			var body_pts := PackedVector2Array([
+				c + Vector2(rr * 0.40, -rr * 0.14),
+				c + Vector2(rr * 0.08, -rr * 0.34),
+				c + Vector2(-rr * 0.24, -rr * 0.18),
+				c + Vector2(-rr * 0.44, -rr * 0.32),
+				c + Vector2(-rr * 0.34, -rr * 0.14),
+				c + Vector2(-rr * 0.44, rr * 0.04),
+				c + Vector2(-rr * 0.24, -rr * 0.10),
+				c + Vector2(rr * 0.08, rr * 0.08),
+			])
+			draw_colored_polygon(body_pts, sw_ic)
+			draw_circle(c + Vector2(rr * 0.18, -rr * 0.18), rr * 0.055, Color(0.04, 0.36, 0.64))
+			var wave := PackedVector2Array([
+				c + Vector2(-rr * 0.42, rr * 0.20),
+				c + Vector2(-rr * 0.16, rr * 0.10),
+				c + Vector2(rr * 0.12, rr * 0.22),
+				c + Vector2(rr * 0.40, rr * 0.12),
+			])
+			draw_polyline(wave, sw_gl, 5.5, true)
+			draw_polyline(wave, sw_ic, 2.6, true)
+			var sf: Font = ThemeDB.fallback_font
+			if sf:
+				draw_string(sf, c + Vector2(-24.0, rr * 0.54), "SWIM", HORIZONTAL_ALIGNMENT_CENTER, 48.0, 14, sw_ic)
+			_draw_bead(c + Vector2(-rr * 0.56, -rr * 0.22), 4.0)
+			_draw_bead(c + Vector2(rr * 0.54, -rr * 0.34), 3.2)
+			return
 		# 4. Bespoke crisp vector icon: stylized downward water droplet + double dive chevron!
 		var ic: Color = Color(1.0, 1.0, 1.0, 0.98)
 		var glow_ic: Color = Color(0.38, 0.96, 1.0, 0.46)
@@ -2206,6 +2493,7 @@ class DropOrbButton extends Control:
 ## Bespoke 2000s Frutiger Aero Aqua-Gold Rare-Item Hydro-DASH Orb Button (Stacked Above DROP)
 class DashItemBubbleButton extends Control:
 	signal item_triggered
+	var sanctuary_mode: bool = false
 	var _count: int = 0
 	var _pulse_t: float = 0.0
 	var _pressed_anim: float = 0.0
@@ -2230,7 +2518,7 @@ class DashItemBubbleButton extends Control:
 			pressed_now = true
 		elif event is InputEventMouseButton and (event as InputEventMouseButton).pressed and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
 			pressed_now = true
-		if pressed_now and _count > 0:
+		if pressed_now and (_count > 0 or sanctuary_mode):
 			_pressed_anim = 1.0
 			item_triggered.emit()
 			accept_event()
@@ -2243,7 +2531,7 @@ class DashItemBubbleButton extends Control:
 	func _draw() -> void:
 		var c: Vector2 = size * 0.5
 		var r: float = minf(size.x, size.y) * 0.42
-		var charged: bool = _count > 0
+		var charged: bool = (_count > 0) or sanctuary_mode
 		var pulse: float = (sin(_pulse_t) * 0.5 + 0.5) if charged else 0.0
 		var rr: float = r * (1.0 - _pressed_anim * 0.10 + pulse * (0.045 if charged else 0.0))
 
@@ -2267,6 +2555,29 @@ class DashItemBubbleButton extends Control:
 
 		draw_arc(c, rr, 0.0, TAU, 40, Color(0.96, 1.0, 1.0, 0.95 if charged else 0.38), 2.8 if charged else 1.8, true)
 
+		if sanctuary_mode:
+			# Crisp upward dolphin BREACH leap arc + BREACH label!
+			var br_ic := Color(1.0, 0.98, 0.78, 0.98)
+			var br_gl := Color(0.28, 0.98, 1.0, 0.52)
+			var arc_pts := PackedVector2Array([
+				c + Vector2(-rr * 0.38, rr * 0.14),
+				c + Vector2(-rr * 0.16, -rr * 0.24),
+				c + Vector2(rr * 0.16, -rr * 0.24),
+				c + Vector2(rr * 0.36, rr * 0.08),
+			])
+			draw_polyline(arc_pts, br_gl, 7.0, true)
+			draw_polyline(arc_pts, br_ic, 3.4, true)
+			var arrow := PackedVector2Array([
+				c + Vector2(rr * 0.14, -rr * 0.04),
+				c + Vector2(rr * 0.38, rr * 0.10),
+				c + Vector2(rr * 0.36, -rr * 0.18),
+			])
+			draw_polyline(arrow, br_ic, 3.2, true)
+			var bf: Font = ThemeDB.fallback_font
+			if bf:
+				draw_string(bf, c + Vector2(-32.0, rr * 0.54), "BREACH", HORIZONTAL_ALIGNMENT_CENTER, 64.0, 13, br_ic)
+			_draw_bead(c + Vector2(-rr * 0.52, -rr * 0.28), 3.4, 1.0)
+			return
 		# Bespoke crisp vector icon: sleek double hydro-speed chevron + sparkling bubble trail!
 		var ic: Color = Color(1.0, 0.97, 0.72, 0.98) if charged else Color(0.84, 0.96, 1.0, 0.32)
 		var glow_ic: Color = Color(0.28, 0.98, 1.0, 0.48) if charged else Color(0.0, 0.0, 0.0, 0.0)

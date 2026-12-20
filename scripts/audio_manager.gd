@@ -308,3 +308,87 @@ func play_glass_ramp() -> void:
 	# Sleek glassy aqua ramp launch whoosh!
 	play_sfx("bubble1", -2.5, 1.12, 1.24)
 	play_sfx("skim", -6.5, 1.16, 1.28)
+
+
+# ==============================================================================
+# v0.14.1: SANCTUARY MUSICAL GLASS WATER-CHIMES & INTERACTIVE HUB SFX
+# ==============================================================================
+var _chime_streams: Array[AudioStreamWAV] = []
+var _unlock_stream: AudioStreamWAV = null
+
+func _ensure_chime_streams() -> void:
+	if not _chime_streams.is_empty():
+		return
+	# Lush Frutiger Aero major-9th pentatonic glass marimba/harp chords (C5..E6)
+	var base_freqs: Array[float] = [523.25, 587.33, 659.25, 783.99, 880.00, 1046.50, 1174.66, 1318.51]
+	var sr: int = 22050
+	var dur: float = 0.95
+	var n_samples: int = int(sr * dur)
+	for f0 in base_freqs:
+		var wav := AudioStreamWAV.new()
+		wav.mix_rate = sr
+		wav.format = AudioStreamWAV.FORMAT_16_BITS
+		wav.stereo = false
+		var buf := PackedByteArray()
+		buf.resize(n_samples * 2)
+		var f_fifth: float = f0 * 1.4983
+		var f_oct: float = f0 * 2.0
+		for i in range(n_samples):
+			var t: float = float(i) / float(sr)
+			var attack: float = minf(1.0, t / 0.008)
+			var env1: float = exp(-t * 3.8)
+			var env2: float = exp(-t * 5.4)
+			var env3: float = exp(-t * 7.8)
+			var s: float = (
+				sin(TAU * f0 * t) * 0.52 * env1 +
+				sin(TAU * f_fifth * t) * 0.24 * env2 +
+				sin(TAU * f_oct * t) * 0.16 * env3 +
+				sin(TAU * (f0 * 3.0) * t) * 0.06 * exp(-t * 14.0)
+			) * attack * 0.62
+			var v: int = clampi(int(round(s * 32767.0)), -32768, 32767)
+			buf.encode_s16(i * 2, v)
+		wav.data = buf
+		_chime_streams.append(wav)
+
+	# Sparkling ascending 4-note fish discovery arpeggio!
+	var u_dur: float = 0.85
+	var u_n: int = int(sr * u_dur)
+	var u_wav := AudioStreamWAV.new()
+	u_wav.mix_rate = sr
+	u_wav.format = AudioStreamWAV.FORMAT_16_BITS
+	u_wav.stereo = false
+	var u_buf := PackedByteArray()
+	u_buf.resize(u_n * 2)
+	var arp: Array[float] = [523.25, 659.25, 783.99, 1046.50]
+	for i in range(u_n):
+		var t: float = float(i) / float(sr)
+		var s: float = 0.0
+		for k in range(arp.size()):
+			var tk: float = t - float(k) * 0.085
+			if tk > 0.0:
+				var atk: float = minf(1.0, tk / 0.006)
+				s += (sin(TAU * arp[k] * tk) * 0.36 + sin(TAU * arp[k] * 2.0 * tk) * 0.12) * exp(-tk * 5.2) * atk
+		var v: int = clampi(int(round(clampf(s * 0.72, -1.0, 1.0) * 32767.0)), -32768, 32767)
+		u_buf.encode_s16(i * 2, v)
+	u_wav.data = u_buf
+	_unlock_stream = u_wav
+
+func play_water_chime(note_idx: int) -> void:
+	_ensure_chime_streams()
+	if _chime_streams.is_empty():
+		return
+	var idx: int = absi(note_idx) % _chime_streams.size()
+	_play_stream(_chime_streams[idx], -5.0, 0.995, 1.005)
+
+func play_fish_unlock() -> void:
+	_ensure_chime_streams()
+	if _unlock_stream != null:
+		_play_stream(_unlock_stream, -4.0, 1.0, 1.0)
+	play_sfx("ui_bubble_pop", -6.0, 1.05, 1.15)
+
+func play_geyser_launch() -> void:
+	play_sfx("fish_leap", -3.5, 0.96, 1.10)
+	play_sfx("bubble1", -4.5, 1.08, 1.24)
+
+func play_beachball_boop() -> void:
+	play_sfx("tree_bloop", -3.0, 1.12, 1.32)

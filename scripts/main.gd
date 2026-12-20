@@ -21,6 +21,17 @@ const SKIM_MIN_SPEED_KMH: float = 102.0
 
 var course: TerrainCourse
 var finale: CavernFinale
+const SanctuaryHubScript = preload("res://scripts/sanctuary_hub.gd")
+var sanctuary: SanctuaryHub
+var _sanctuary_yaw: float = 0.0
+var _sanctuary_pitch: float = 0.0
+var _sanctuary_bank: float = 0.0
+var _sanctuary_speed: float = 0.0
+var _sanctuary_vy: float = 0.0
+var _sanctuary_airborne: bool = false
+var _sanctuary_breach_cd: float = 0.0
+var _sanctuary_mood: int = 0
+var _sanctuary_cam_yaw: float = 0.0
 var _loading_timer: float = 0.0
 var _loading_built: bool = false
 var _spiral_u: float = 0.0
@@ -410,6 +421,14 @@ func _setup_nodes() -> void:
 	add_child(course)
 	finale = CavernFinale.new()
 	add_child(finale)
+	sanctuary = SanctuaryHubScript.new()
+	sanctuary.visible = false
+	add_child(sanctuary)
+	sanctuary.fish_bumped.connect(_on_sanctuary_fish_bumped)
+	sanctuary.portal_entered.connect(_on_sanctuary_portal_entered)
+	sanctuary.geyser_triggered.connect(_on_sanctuary_geyser)
+	sanctuary.chime_triggered.connect(_on_sanctuary_chime)
+	sanctuary.beachball_booped.connect(func() -> void: audio.play_beachball_boop())
 
 	skyline = EcoSkyline.new()
 	add_child(skyline)
@@ -451,6 +470,11 @@ func _setup_nodes() -> void:
 	hud.fish_selected.connect(_on_fish_selected)
 	hud.switch_fish_pressed.connect(_on_switch_fish_pressed)
 	hud.level_selected.connect(_on_level_selected)
+	hud.sanctuary_pressed.connect(func() -> void: _enter_sanctuary(false))
+	hud.sanctuary_menu_pressed.connect(_on_switch_fish_pressed)
+	hud.sanctuary_mood_pressed.connect(_on_sanctuary_mood_cycle)
+	hud.sanctuary_fish_switch.connect(_on_sanctuary_fish_switch)
+	hud.sanctuary_fish_dismiss.connect(_on_sanctuary_fish_dismiss)
 	_load_fish_pref()
 	droplet.set_fish_type(_selected_fish)
 	hud.set_selected_fish(_selected_fish)
@@ -646,6 +670,7 @@ func _on_level_selected(biome_idx: int) -> void:
 	_start_biome_idx = clampi(biome_idx, 0, BIOMES.size() - 1)
 
 func _on_switch_fish_pressed() -> void:
+	_exit_sanctuary()
 	droplet.reset_from_crash()
 	audio.set_bgm_ducked(false)
 	_state = "title"
@@ -653,6 +678,7 @@ func _on_switch_fish_pressed() -> void:
 	hud.show_title()
 
 func _start_new_run(instant: bool = false) -> void:
+	_exit_sanctuary()
 	_stage_num = 1
 	_coins = 0
 	_max_hp = BASE__max_hp
@@ -784,6 +810,8 @@ func _process(delta: float) -> void:
 		_update_loading(dt)
 	elif _state == "finale_victory":
 		_update_finale_victory(dt)
+	elif _state == "sanctuary":
+		_update_sanctuary(dt)
 	elif _state == "crashing":
 		_update_crashing(dt)
 	elif _state == "tutorial":
@@ -1589,16 +1617,8 @@ func _update_finale_gameplay(dt: float) -> void:
 	var has_floor: bool = bool(fr["has_floor"])
 
 	if fd >= CavernFinale.LAKE_ENTRY_FD:
-		_state = "finale_victory"
-		_finale_victory_t = 0.0
 		_cam_roll = 0.0
-		_pos = finale.get_lake_center() + Vector3(0.0, 0.35, 14.0)
-		droplet.global_position = _pos
-		droplet.trigger_water_splash(1.1)
-		audio.play_water_splash(1.1)
-		audio.play_ring()
-		hud.update_speed_lines(0.0, 0.0, 0.0)
-		hud.show_finale_victory(_coins, int(round(cur_d)))
+		_enter_sanctuary(true)
 		return
 
 	if phase == "spiral":
@@ -1745,3 +1765,220 @@ func jump_to_finale_phase(phase: String) -> void:
 		_cam_look = c + Vector3(0.0, 0.5, -38.0)
 		cam.global_position = _cam_pos
 		_safe_look(_cam_look)
+
+
+# ==============================================================================
+# v0.14.1: INTERACTIVE FREE-SWIM SANCTUARY LAKE HUB CONTROLLER
+# ==============================================================================
+func _enter_sanctuary(from_finale: bool = false) -> void:
+	_state = "sanctuary"
+	_cam_roll = 0.0
+	if course != null:
+		course.visible = false
+	if finale != null:
+		finale.visible = false
+	if skyline != null:
+		skyline.visible = false
+	if _sakura_petals != null:
+		_sakura_petals.emitting = true
+	if _lagoon_bubbles != null:
+		_lagoon_bubbles.emitting = false
+
+	sanctuary.global_position = Vector3.ZERO
+	sanctuary.visible = true
+	sanctuary.build_hub(_selected_fish)
+	sanctuary.set_mood(_sanctuary_mood)
+
+	_pos = Vector3(0.0, 0.22, 22.0)
+	_vel = Vector3.ZERO
+	_sanctuary_yaw = 0.0
+	_sanctuary_cam_yaw = 0.0
+	_sanctuary_pitch = 0.0
+	_sanctuary_bank = 0.0
+	_sanctuary_speed = 0.0
+	_sanctuary_vy = 0.0
+	_sanctuary_airborne = false
+	_sanctuary_breach_cd = 0.0
+
+	droplet.reset_from_crash()
+	droplet.set_fish_type(_selected_fish)
+	droplet.set_sanctuary_mode(true)
+	droplet.global_position = _pos
+	droplet.trigger_water_splash(1.1)
+	sanctuary.trigger_water_ripple(_pos)
+
+	audio.set_biome_music(0)
+	audio.set_bgm_ducked(false)
+	audio.play_water_splash(1.0)
+	if from_finale:
+		audio.play_fish_unlock()
+
+	hud.show_sanctuary(_sanctuary_mood)
+	hud.update_sanctuary_school(0)
+	hud.show_toast("SANCTUARY LAKE REACHED!" if from_finale else "WELCOME TO SANCTUARY LAKE!")
+
+	# Snap camera cleanly behind fish looking across the sunken glass arch & waterfall!
+	_cam_pos = _pos + Vector3(0.0, 6.2, 14.5)
+	_cam_look = _pos + Vector3(0.0, 1.2, -16.0)
+	cam.global_position = _cam_pos
+	cam.fov = 68.0
+	_safe_look(_cam_look)
+
+func _exit_sanctuary() -> void:
+	if sanctuary != null:
+		sanctuary.visible = false
+		sanctuary.clear_hub()
+	if course != null:
+		course.visible = true
+	if finale != null:
+		finale.visible = true
+	if skyline != null:
+		skyline.visible = true
+	if droplet != null:
+		droplet.set_sanctuary_mode(false)
+
+func _on_sanctuary_mood_cycle() -> void:
+	_sanctuary_mood = (_sanctuary_mood + 1) % 3
+	if sanctuary != null:
+		sanctuary.set_mood(_sanctuary_mood)
+	hud.set_sanctuary_mood(_sanctuary_mood)
+	audio.play_bubble_pop()
+	var m_names := ["FRUTIGER NOON", "SAKURA SUNSET", "BIOLUMINESCENT STARLIGHT"]
+	hud.show_toast(m_names[_sanctuary_mood])
+
+func _on_sanctuary_fish_bumped(fish_entry: Dictionary) -> void:
+	if _state != "sanctuary":
+		return
+	audio.play_bubble_pop()
+	hud.show_fish_discover_popup(fish_entry)
+
+func _on_sanctuary_fish_switch(fish_id: String) -> void:
+	var fid: String = PlayerDroplet.normalize_fish_id(fish_id)
+	_selected_fish = fid
+	_save_settings()
+	droplet.set_fish_type(fid)
+	droplet.set_sanctuary_mode(true)
+	hud.set_selected_fish(fid)
+	if sanctuary != null:
+		sanctuary.on_player_switched_fish(fid)
+		hud.update_sanctuary_school(sanctuary.get_following_count())
+	audio.play_fish_unlock()
+	var fname: String = fid.to_upper()
+	for f in PlayerDroplet.FISH_CATALOG:
+		if str(f["id"]) == fid:
+			fname = str(f["name"]).to_upper()
+			break
+	hud.show_toast("SWIMMING AS %s!" % fname)
+
+func _on_sanctuary_fish_dismiss(fish_id: String) -> void:
+	if sanctuary != null:
+		sanctuary.greet_and_follow(fish_id)
+		hud.update_sanctuary_school(sanctuary.get_following_count())
+	audio.play_bubble_pop()
+	hud.show_toast("JOINED YOUR FISH SCHOOL!")
+
+func _on_sanctuary_portal_entered(biome_idx: int) -> void:
+	if _state != "sanctuary":
+		return
+	_start_biome_idx = clampi(biome_idx, 0, BIOMES.size() - 1)
+	hud.set_selected_level(_start_biome_idx, false)
+	audio.play_biome_gate()
+	_start_new_run(false)
+
+func _on_sanctuary_geyser(_gpos: Vector3) -> void:
+	if _state != "sanctuary":
+		return
+	_sanctuary_airborne = true
+	_sanctuary_vy = 19.5
+	_sanctuary_speed = maxf(_sanctuary_speed, 13.0)
+	droplet.trigger_water_splash(1.2)
+	audio.play_geyser_launch()
+	hud.show_toast("BUBBLE GEYSER!")
+
+func _on_sanctuary_chime(note_idx: int) -> void:
+	audio.play_water_chime(note_idx)
+
+func trigger_sanctuary_breach() -> void:
+	if _state != "sanctuary" or _sanctuary_airborne or _sanctuary_breach_cd > 0.0:
+		return
+	_sanctuary_airborne = true
+	_sanctuary_breach_cd = 0.85
+	_sanctuary_vy = 13.8
+	_sanctuary_speed = maxf(_sanctuary_speed, 19.5)
+	droplet.trigger_water_splash(1.15)
+	sanctuary.trigger_water_ripple(_pos)
+	audio.play_fish_leap()
+	audio.play_water_splash(0.95)
+	hud.show_toast("BREACH JUMP!")
+
+func _update_sanctuary(dt: float) -> void:
+	if sanctuary == null or not sanctuary.built:
+		return
+	var popup_open: bool = hud.is_fish_discover_open()
+	var steer: float = 0.0 if popup_open else hud.steer_value
+	var swim_held: bool = false if popup_open else hud.drop_held
+	var breach_p: bool = false if popup_open else hud.dash_pressed
+	hud.consume_one_shot_inputs()
+
+	if _sanctuary_breach_cd > 0.0:
+		_sanctuary_breach_cd = maxf(0.0, _sanctuary_breach_cd - dt)
+	if breach_p:
+		trigger_sanctuary_breach()
+
+	# Smooth 360-degree joystick turning + SWIM thrust!
+	var turn_rate: float = 2.45 if not _sanctuary_airborne else 1.15
+	_sanctuary_yaw -= steer * turn_rate * dt
+	var target_spd: float = 17.5 if swim_held else (12.0 if _sanctuary_airborne else 0.0)
+	var accel_rate: float = 5.8 if swim_held else (0.55 if _sanctuary_airborne else 3.2)
+	_sanctuary_speed = lerpf(_sanctuary_speed, target_spd, minf(1.0, dt * accel_rate))
+
+	var fwd := Vector3(-sin(_sanctuary_yaw), 0.0, -cos(_sanctuary_yaw))
+	_vel = fwd * _sanctuary_speed
+
+	if _sanctuary_airborne:
+		_sanctuary_vy -= 26.5 * dt
+		_pos.y += _sanctuary_vy * dt
+		if _pos.y <= 0.22 and _sanctuary_vy < 0.0:
+			_pos.y = 0.22
+			_sanctuary_vy = 0.0
+			_sanctuary_airborne = false
+			droplet.trigger_water_splash(1.25)
+			sanctuary.trigger_water_ripple(_pos)
+			audio.play_water_splash(1.15)
+	else:
+		_pos.y = lerpf(_pos.y, 0.22, minf(1.0, dt * 8.0))
+		_sanctuary_vy = 0.0
+
+	_pos.x += _vel.x * dt
+	_pos.z += _vel.z * dt
+
+	# Keep fish gently inside the Sanctuary Lake shoreline
+	var rad_xz: float = Vector2(_pos.x, _pos.z).length()
+	if rad_xz > SanctuaryHubScript.SHORE_SWIM_LIMIT:
+		var clamped: Vector2 = Vector2(_pos.x, _pos.z).normalized() * SanctuaryHubScript.SHORE_SWIM_LIMIT
+		_pos.x = clamped.x
+		_pos.z = clamped.y
+
+	_vel.y = _sanctuary_vy
+	var target_pitch: float = clampf(_sanctuary_vy * 0.055, -0.78, 0.78) if _sanctuary_airborne else 0.0
+	var target_bank: float = clampf(-steer * 0.42, -0.45, 0.45)
+	_sanctuary_pitch = lerpf(_sanctuary_pitch, target_pitch, minf(1.0, dt * 8.0))
+	_sanctuary_bank = lerpf(_sanctuary_bank, target_bank, minf(1.0, dt * 7.5))
+
+	droplet.global_position = _pos
+	droplet.update_sanctuary_swim(dt, _vel, _sanctuary_yaw, _sanctuary_pitch, _sanctuary_bank, _sanctuary_airborne, _sanctuary_mood == 2)
+
+	sanctuary.update_hub(dt, _pos, _vel, _sanctuary_yaw, popup_open, _env, _sky_mat, _sun)
+	audio.update_continuous_loops(dt, 0.0, false, false, false)
+
+	# Smooth trailing follow camera behind the swimming fish
+	_sanctuary_cam_yaw = lerp_angle(_sanctuary_cam_yaw, _sanctuary_yaw, minf(1.0, dt * 3.6))
+	var cam_back := Vector3(sin(_sanctuary_cam_yaw), 0.0, cos(_sanctuary_cam_yaw))
+	var air_lift: float = maxf(0.0, _pos.y) * 0.65
+	var target_cam: Vector3 = _pos + cam_back * (14.2 + air_lift * 0.45) + Vector3(0.0, 6.2 + air_lift * 0.55, 0.0)
+	var target_look: Vector3 = _pos - cam_back * 14.0 + Vector3(0.0, 1.4, 0.0)
+	_cam_pos = _cam_pos.lerp(target_cam, minf(1.0, dt * 6.5))
+	_cam_look = _cam_look.lerp(target_look, minf(1.0, dt * 8.0))
+	cam.global_position = _cam_pos
+	cam.fov = lerpf(cam.fov, 68.0 + (5.0 if _sanctuary_airborne else 0.0), minf(1.0, dt * 5.0))
+	_safe_look(_cam_look)

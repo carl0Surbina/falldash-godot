@@ -283,6 +283,7 @@ static func instantiate_fish_model(fish_id: String, target_size: float = 1.28) -
 							var sm := mi.get_active_material(s_idx)
 							if sm is StandardMaterial3D:
 								var dup := (sm as StandardMaterial3D).duplicate() as StandardMaterial3D
+								dup.cull_mode = BaseMaterial3D.CULL_DISABLED
 								dup.roughness = minf(dup.roughness, 0.42)
 								dup.emission_enabled = true
 								dup.emission = dup.albedo_color * 0.24
@@ -290,6 +291,17 @@ static func instantiate_fish_model(fish_id: String, target_size: float = 1.28) -
 								mi.set_surface_override_material(s_idx, dup)
 								if primary_mat == null:
 									primary_mat = dup
+							elif sm == null:
+								var fb := StandardMaterial3D.new()
+								fb.albedo_color = base_col
+								fb.cull_mode = BaseMaterial3D.CULL_DISABLED
+								fb.roughness = 0.38
+								fb.emission_enabled = true
+								fb.emission = base_col * 0.24
+								fb.emission_energy_multiplier = 0.35
+								mi.set_surface_override_material(s_idx, fb)
+								if primary_mat == null:
+									primary_mat = fb
 				elif n is AnimationPlayer and anim_player == null:
 					anim_player = n as AnimationPlayer
 				for c in n.get_children():
@@ -1212,3 +1224,76 @@ func update_desert_trail(dt: float, on_desert_ground: bool, world_pos: Vector3, 
 		_sand_trail_mesh.surface_set_uv(Vector2(1.0, age_b)); _sand_trail_mesh.surface_add_vertex(br)
 	if begun:
 		_sand_trail_mesh.surface_end()
+
+
+# ==============================================================================
+# v0.14.1: SANCTUARY LAKE FREE-SWIM VISUAL MODE (Bubble-Free 3D Fish Swimming!)
+# ==============================================================================
+var _sanctuary_active: bool = false
+var _sanctuary_lure_light: OmniLight3D = null
+
+func set_sanctuary_mode(active: bool) -> void:
+	_sanctuary_active = active
+	if shell_pivot != null:
+		shell_pivot.visible = not active
+	if shadow_mesh != null:
+		shadow_mesh.visible = not active
+	if dive_aura_mesh != null:
+		dive_aura_mesh.visible = false
+	if dive_stream_particles != null:
+		dive_stream_particles.emitting = false
+	if desert_sand_spray != null:
+		desert_sand_spray.emitting = false
+	if _sand_trail_mi != null:
+		_sand_trail_mi.visible = not active
+	if wake_particles != null:
+		wake_particles.emitting = false
+	if side_spray_l != null:
+		side_spray_l.emitting = false
+	if side_spray_r != null:
+		side_spray_r.emitting = false
+	if active:
+		_crashed = false
+		if center_pivot != null:
+			center_pivot.position = Vector3.ZERO
+			center_pivot.scale = Vector3.ONE
+			center_pivot.rotation = Vector3.ZERO
+		if fish_root != null:
+			fish_root.position = Vector3.ZERO
+			fish_root.scale = Vector3.ONE * 1.65
+			fish_root.rotation = Vector3.ZERO
+	else:
+		if center_pivot != null:
+			center_pivot.position = Vector3(0.0, 1.05, 0.0)
+			center_pivot.scale = Vector3.ONE
+			center_pivot.rotation = Vector3.ZERO
+		if fish_root != null:
+			fish_root.position = Vector3.ZERO
+			fish_root.scale = Vector3.ONE
+			fish_root.rotation = Vector3.ZERO
+		if _sanctuary_lure_light != null and is_instance_valid(_sanctuary_lure_light):
+			_sanctuary_lure_light.visible = false
+
+func update_sanctuary_swim(dt: float, vel: Vector3, yaw: float, pitch: float, bank: float, is_airborne: bool, is_starlight: bool) -> void:
+	if not _sanctuary_active or fish_root == null:
+		return
+	_swim_time += dt * (4.8 if is_airborne else (2.4 + clampf(vel.length() * 0.22, 0.0, 3.6)))
+	fish_root.position = Vector3(0.0, sin(_swim_time * 1.4) * (0.04 if is_airborne else 0.11), 0.0)
+	fish_root.rotation = Vector3(pitch, yaw, bank)
+	if _fish_anim_player != null:
+		_fish_anim_player.speed_scale = clampf(1.1 + vel.length() * 0.12 + (0.8 if is_airborne else 0.0), 1.0, 3.0)
+	if _fish_body_mat != null:
+		var glow_mult: float = 1.45 if (is_starlight and current_fish_id == "anglerfish") else (0.72 if is_starlight else 0.35)
+		_fish_body_mat.emission_energy_multiplier = lerpf(_fish_body_mat.emission_energy_multiplier, glow_mult, minf(1.0, dt * 6.0))
+	if current_fish_id == "anglerfish" and is_starlight:
+		if _sanctuary_lure_light == null or not is_instance_valid(_sanctuary_lure_light):
+			_sanctuary_lure_light = OmniLight3D.new()
+			_sanctuary_lure_light.shadow_enabled = false
+			_sanctuary_lure_light.light_color = Color(0.42, 0.96, 1.0)
+			_sanctuary_lure_light.omni_range = 14.0
+			_sanctuary_lure_light.light_energy = 2.8
+			fish_root.add_child(_sanctuary_lure_light)
+		_sanctuary_lure_light.visible = true
+		_sanctuary_lure_light.position = Vector3(0.0, 0.55, -1.05)
+	elif _sanctuary_lure_light != null and is_instance_valid(_sanctuary_lure_light):
+		_sanctuary_lure_light.visible = false
